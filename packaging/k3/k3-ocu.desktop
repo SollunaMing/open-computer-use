@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=LXQt (K3 OCU)
+Comment=Native labwc with an optional private MCP client
+Exec=/usr/bin/python3 -I -B /usr/lib/k3-ocu/session.py
+TryExec=/usr/lib/k3-ocu/labwc
+Type=Application
+DesktopNames=LXQt;

@@ -93,13 +93,13 @@ def compositor_source(checkout):
     def git(*args):
         return subprocess.check_output(['git', '-C', str(checkout), *args], timeout=25)
 
-    if git('rev-parse', 'HEAD').decode().strip() != LABWC_BASE:
-        raise ValueError('labwc checkout is not the known candidate base')
-    changed = git('diff', '--name-only', '-z', 'HEAD', '--', *LABWC_PATCH_PATHS).decode().strip('\0').split('\0')
+    candidate = '5734ec62d0f7fce0f2dc3fb320c0026f3821cfe7'
+    git('merge-base', '--is-ancestor', candidate, 'HEAD')
+    changed = git('diff', '--name-only', '-z', LABWC_BASE, candidate, '--', *LABWC_PATCH_PATHS).decode().strip('\0').split('\0')
     if sorted(changed) != sorted(LABWC_PATCH_PATHS):
         raise ValueError('labwc candidate source patch is incomplete')
     base = git('archive', '--format=tar', '--prefix=labwc-source/', LABWC_BASE)
-    patch = git('diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', *LABWC_PATCH_PATHS)
+    patch = git('diff', '--no-ext-diff', '--no-textconv', '--binary', LABWC_BASE, candidate, '--', *LABWC_PATCH_PATHS)
     if not 0 < len(base) <= 16 * 1024 * 1024 or not 0 < len(patch) <= 1024 * 1024:
         raise ValueError('unexpected labwc source archive or patch size')
     return GZIP(base), patch

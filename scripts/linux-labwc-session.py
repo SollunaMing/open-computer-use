@@ -99,10 +99,15 @@ def run(args):
     if not runtime.is_absolute():
         raise ValueError("XDG_RUNTIME_DIR must be absolute")
     private_directory(runtime, strict=True)
-    pair = release_pair(args.root, args.expect_release)
-    private_directory(args.config_dir)
-    config = args.config_dir.resolve(strict=True)
-    env.update(XDG_SESSION_TYPE="wayland", LABWC_UPDATE_ACTIVATION_ENV="0")
+    desktop = getattr(args, 'desktop', False)
+    if desktop:
+        pair = Path('/usr/lib/k3-ocu')
+        env.update(XDG_SESSION_TYPE='wayland')
+    else:
+        pair = release_pair(args.root, args.expect_release)
+        private_directory(args.config_dir)
+        config = args.config_dir.resolve(strict=True)
+        env.update(XDG_SESSION_TYPE="wayland", LABWC_UPDATE_ACTIVATION_ENV="0")
     signal_number = 0
 
     def request_stop(signum, _frame):
@@ -112,7 +117,9 @@ def run(args):
     with contextlib.ExitStack() as stack:
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             stack.callback(signal.signal, sig, signal.signal(sig, request_stop))
-        labwc_cmd = [str(pair / "labwc"), "-C", str(config)]
+        labwc_cmd = [str(pair / "labwc")]
+        if not desktop:
+            labwc_cmd.extend(("-C", str(config)))
         if getattr(args, "lxqt_session", False):
             labwc_cmd.extend(("-S", "/usr/bin/lxqt-session"))
         mcp_cmd = [str(pair / "open-computer-use"), "mcp"]
@@ -155,10 +162,26 @@ def run(args):
                 time.sleep(0.05)
         if signal_number:
             return 128 + signal_number
-        mcp = subprocess.Popen(mcp_cmd, env=env, pass_fds=tuple(end.fileno() for end, _ in channels))
+        pipes = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE) if desktop else {}
+        mcp = subprocess.Popen(mcp_cmd, env=env, pass_fds=tuple(end.fileno() for end, _ in channels), **pipes)
         stack.callback(stop, mcp)
         for end, _ in channels:
             end.close()
+        if desktop:
+            env['OCU_COMPOSITOR_PID'] = str(labwc.pid)
+            host = subprocess.Popen([str(args.client)], env=env, stdin=mcp.stdout, stdout=mcp.stdin)
+            stack.callback(stop, host)
+            mcp.stdin.close()
+            mcp.stdout.close()
+            while not signal_number and labwc.poll() is None:
+                if host.poll() is not None or mcp.poll() is not None:
+                    stop(mcp)
+                    stop(host)
+                    break
+                time.sleep(0.25)
+            while not signal_number and labwc.poll() is None:
+                time.sleep(0.25)
+            return 128 + signal_number if signal_number else exit_status(labwc.returncode)
         while not signal_number:
             if mcp.poll() is not None:
                 return exit_status(mcp.returncode)
