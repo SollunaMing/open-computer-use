@@ -17,4 +17,5 @@ jobs:
         with:
           go-version-file: apps/OpenComputerUseLinux/go.mod
           cache-dependency-path: apps/OpenComputerUseLinux/go.sum
-      - run: TMPDIR="$RUNNER_TEMP" sh packaging/k3/ci.sh
+      # Long Go test names plus RUNNER_TEMP exceed Linux's Unix socket path limit.
+      - run: TMPDIR=/var/tmp sh packaging/k3/ci.sh
