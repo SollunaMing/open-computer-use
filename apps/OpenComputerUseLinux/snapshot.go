@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"image/png"
 	"math"
+	"os"
 	"slices"
 	"strings"
 )
@@ -34,9 +35,47 @@ var (
 
 // buildSnapshot reads request.App's front window.
 func buildSnapshot(client *atspiClient, request linuxRequest) (*appSnapshot, error) {
+	if previous := request.reobserve; previous != nil {
+		// Never select a new front window, wake an app or fall back to a screen capture.
+		if request.labwc == nil || previous.app.PID <= 0 {
+			return nil, refusal(codeStale, "missing controlled window identity")
+		}
+		window := client.node(previous.window.Dest, previous.window.Path)
+		bounds := labwcContentFrame(previous.content)
+		snapshot := &appSnapshot{App: previous.app, window: previous.window, WindowBounds: &bounds, WindowTitle: previous.windowTitle}
+		if err := request.labwc.captureWindow(window, snapshot, previous, nil); err != nil {
+			return nil, err
+		}
+		return snapshot, nil
+	}
 	app, err := resolveApp(client, request.App)
 	if err != nil {
+		if request.pin != nil {
+			return nil, refusal(codeStale, "pinned app could not be resolved on accessibility bus")
+		}
 		return nil, err
+	}
+	if pin := request.pin; pin != nil {
+		if request.labwc == nil || app.pid != pin.app || request.IncludeAX == nil || *request.IncludeAX {
+			return nil, refusal(codeStale, "pinned app unavailable")
+		}
+		// No wake, portal redirection, tree walk or output capture for a pinned request.
+		if !isWaylandSession() || os.Getenv("LABWC_COMPUTER_USE_VIEWS_PATH") != "" {
+			return nil, refusal(codeStale, "pinned window unavailable")
+		}
+		doc, err := readLabwcViews()
+		if err != nil {
+			return nil, refusal(codeStale, "pinned window unavailable")
+		}
+		window := pin.accessibleFrom(app, doc)
+		if window == nil {
+			return nil, refusal(codeStale, "pinned window unavailable")
+		}
+		snapshot := &appSnapshot{App: appDescriptor{Name: app.name, BundleIdentifier: app.name, PID: app.pid}, window: window.ref()}
+		if err := request.labwc.captureWindow(window, snapshot, nil, pin); err != nil {
+			return nil, err
+		}
+		return snapshot, nil
 	}
 	window, err := mainWindowOf(app)
 	if err != nil {
@@ -75,7 +114,7 @@ func buildSnapshot(client *atspiClient, request linuxRequest) (*appSnapshot, err
 	}
 	if request.IncludeScreenshot == nil || *request.IncludeScreenshot {
 		if request.labwc != nil {
-			if err := request.labwc.captureWindow(window, snapshot); err != nil {
+			if err := request.labwc.captureWindow(window, snapshot, nil, nil); err != nil {
 				snapshot.ScreenshotUnavailable = err.Error()
 			}
 		} else {

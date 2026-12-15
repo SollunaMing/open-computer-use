@@ -1,0 +1,161 @@
+"""One visual decision at a time on a dedicated, serial controlled MCP session."""
+
+import base64
+import re
+import struct
+from time import monotonic_ns
+from typing import Callable
+import zlib
+
+
+class NewDecisionRequired(RuntimeError):
+    """No input sent. A new step must obtain a new image and model decision."""
+
+
+class DeliveryUnknown(RuntimeError):
+    """Stop this trial. Do not repeat an action on a lost or unrecognised reply."""
+
+
+def confirmed_stale_refusal(result, tool, app, observation_id):
+    """Recognise a no-delivery response bound to this particular input request."""
+    return (tool in ('click', 'drag', 'press_key')
+            and isinstance(app, str) and re.fullmatch(r'[1-9][0-9]*', app) is not None
+            and isinstance(observation_id, str) and re.fullmatch(r'[0-9a-f]{32}', observation_id) is not None
+            and isinstance(result, dict) and result.get('isError') is True
+            and result.get('structuredContent') == {
+                'code': 'STALE', 'delivery': 'not_delivered', 'tool': tool,
+                'app': app, 'observation_id': observation_id,
+            } and result.get('content') == [
+                {'type': 'text', 'text': 'Observation changed; no input sent.'}
+            ])
+
+
+def _content(result, count):
+    if not isinstance(result, dict) or result.get("isError") is not False:
+        raise NewDecisionRequired("MCP tool did not confirm success")
+    items = result.get("content")
+    if not isinstance(items, list) or len(items) != count or not all(isinstance(x, dict) for x in items):
+        raise NewDecisionRequired("unexpected MCP result")
+    if items[0].get("type") != "text" or not isinstance(items[0].get("text"), str):
+        raise NewDecisionRequired("missing MCP status")
+    return items[0]["text"], items[-1]
+
+
+def _snapshot(result, pid):
+    text, image = _content(result, 2)
+    header = text.partition("\n")[0]
+    match = re.search(r"^For one coordinate click or same-window drag, pass observation_id=([0-9a-f]{32}) "
+                      r"\(valid for at most two seconds\)\.$", text, re.MULTILINE)
+    if (not re.fullmatch(rf"App=.+ \(pid {pid}\)", header) or not match or text.count("observation_id=") != 1
+            or image.get("type") != "image" or image.get("mimeType") != "image/png"):
+        raise NewDecisionRequired("unverified screenshot target or observation")
+    data = image.get("data")
+    if not isinstance(data, str) or len(data) > 96 * 1024 * 1024:
+        raise NewDecisionRequired("missing or oversized screenshot")
+    try:
+        png = base64.b64decode(data, validate=True)
+    except ValueError as error:
+        raise NewDecisionRequired("invalid image encoding") from error
+    if (len(png) < 57 or not png.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+            or zlib.crc32(png[12:29]) != int.from_bytes(png[29:33], "big")
+            or not png.endswith(b"\x00\x00\x00\x00IEND\xaeB`\x82")):
+        raise NewDecisionRequired("invalid screenshot header or trailer")
+    width, height = struct.unpack_from(">II", png, 16)
+    if not 0 < width * height <= 16 * 1024 * 1024:
+        raise NewDecisionRequired("invalid screenshot dimensions")
+    return match[1], png, width, height
+
+
+def _action(decision, width, height):
+    if type(decision) is not dict:
+        raise ValueError("expected a single action object")
+    args = decision.copy()
+    tool = args.pop("tool", None)
+    if tool == "press_key":
+        if set(args) != {"key"} or not isinstance(args["key"], str) or not args["key"].strip():
+            raise ValueError("expected a key combination")
+        return tool, args
+    if tool not in ("click", "drag"):
+        raise ValueError("unsupported visual action")
+    fields = ("x", "y") if tool == "click" else ("from_x", "from_y", "to_x", "to_y")
+    if set(args) != set(fields):
+        raise ValueError("unexpected action arguments")
+    for name in fields:
+        limit = width if name.endswith("x") else height
+        if type(args[name]) is not int or not 0 <= args[name] < limit:
+            raise ValueError("pixel outside screenshot")
+    if tool == "drag":
+        distance = max(abs(args[f"to_{axis}"] - args[f"from_{axis}"]) for axis in "xy")
+        if not 0 < distance <= 2048:
+            raise ValueError("invalid drag distance")
+    return tool, args
+
+
+class ControlledWindow:
+    """Host supplies the trusted PID and single-attempt MCP call, never the model."""
+
+    def __init__(self, call: Callable, pid: int, *, compositor_pid: int, view_id: int):
+        for value in (pid, compositor_pid):
+            if type(value) is not int or not 0 < value < 2**31:
+                raise ValueError("invalid launcher PID")
+        if type(view_id) is not int or not 0 <= view_id < 2**64:
+            raise ValueError("invalid labwc view ID")
+        self._call = call
+        self._pid = pid
+        self._pin = {"compositor_pid": str(compositor_pid), "view_id": str(view_id)}
+        self._uncertain = False
+        self.operation_ms = []
+        self.model_ms = []
+
+    @staticmethod
+    def _timed(samples, fn, *args, **kwargs):
+        start = monotonic_ns()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            samples.append((monotonic_ns() - start) // 1_000_000)
+
+    def _request(self, tool, **args):
+        return self._timed(self.operation_ms, self._call, tool, app=str(self._pid), **args)
+
+    def _capture(self):
+        if self._uncertain:
+            raise DeliveryUnknown("previous input unconfirmed; stop this trial")
+        return _snapshot(self._request("observe_window", **self._pin), self._pid)
+
+    def observe(self) -> bytes:
+        """Read only the pinned image, for effect checks without another action."""
+        return self._capture()[1]
+
+    def step(self, decide: Callable[[bytes], dict]) -> str:
+        """Run exactly one model decision. 'queued' does not prove the GUI effect."""
+        old, png, width, height = self._capture()
+        decision = self._timed(self.model_ms, decide, png)
+        tool, args = _action(decision, width, height)
+
+        # Use a conservative deadline starting before the new capture request.
+        deadline = monotonic_ns() + 2_000_000_000
+        text, _ = _content(self._request("reobserve_window", observation_id=old), 1)
+        fresh = re.fullmatch(r"Unchanged window image; observation_id=([0-9a-f]{32}) "
+                             r"\(one use within two seconds\)\. No input sent\.", text)
+        if not fresh or fresh[1] == old or monotonic_ns() >= deadline:
+            raise NewDecisionRequired("no fresh observation; decide again")
+
+        # A transport failure must never be mistaken for a pre-input refusal.
+        self._uncertain = True
+        try:
+            result = self._request(tool, observation_id=fresh[1], **args)
+        except Exception as error:
+            raise DeliveryUnknown("input unconfirmed; stop this trial") from error
+        if confirmed_stale_refusal(result, tool, str(self._pid), fresh[1]):
+            self._uncertain = False
+            raise NewDecisionRequired("stale input refused; obtain a new observation")
+        try:
+            status, _ = _content(result, 1)
+        except NewDecisionRequired as error:
+            raise DeliveryUnknown("input unconfirmed; stop this trial") from error
+        action = "key" if tool == "press_key" else tool
+        if status != f"Targeted {action} queued; application effect unverified.":
+            raise DeliveryUnknown("unexpected input acknowledgement; stop this trial")
+        self._uncertain = False
+        return "queued"

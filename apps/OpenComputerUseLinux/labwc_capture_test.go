@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"net"
 	"os"
 	"strings"
 	"syscall"
@@ -67,6 +68,76 @@ func TestLabwcCaptureRejectsInvalidReplies(t *testing.T) {
 			img, err := readLabwcCaptureReply(conn, box)
 			if img != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("capture returned image=%t error=%v; want %q", img != nil, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLabwcPopupClickConsumesOnlyMatchingIDAndRefusesOutsideImage(t *testing.T) {
+	t.Setenv("OPEN_COMPUTER_USE_ACTION_READ_BACK", "0")
+	s := newService()
+	obs := &labwcPopupObservation{id: "popup-id", width: 50, height: 20,
+		parent: labwcToolObservation{owner: 42, expires: time.Now().Add(time.Second)}}
+	s.labwc = &labwcToolSession{click: new(net.UnixConn), popup: obs}
+	args := map[string]any{"app": "42", "popup_observation_id": "parent-id", "x": 50, "y": 19}
+	if result := s.clickWindowPopup(args); !result.IsError || s.labwc.popup != obs {
+		t.Fatal("an ordinary window ID authorized or consumed the popup observation")
+	}
+	args["popup_observation_id"] = "popup-id"
+	if result := s.clickWindowPopup(args); !result.IsError || s.labwc.popup != nil {
+		t.Fatal("out-of-bounds click must fail and consume the matching observation")
+	}
+}
+
+func TestLabwcPopupClickPacketHasSeparateOpcode(t *testing.T) {
+	token := labwcObservationToken{0xaa, 0x55}
+	packet := labwcPopupClickPacket(token, 22, 19)
+	if len(packet) != 28 || string(packet[:4]) != "LBPC" || string(packet[4:20]) != string(token[:]) ||
+		binary.LittleEndian.Uint32(packet[20:24]) != 22 || binary.LittleEndian.Uint32(packet[24:28]) != 19 {
+		t.Fatalf("unexpected popup click packet: %x", packet)
+	}
+}
+
+func TestLabwcPopupReplyDoesNotAcceptRootReplyOrToken(t *testing.T) {
+	for _, tc := range []struct {
+		name, tag string
+		size      int
+		width     uint32
+		want      string
+	}{
+		{"ordinary refusal", "LBRP", 16, 0, "pixels unavailable"},
+		{"root refusal", "LBR1", 16, 0, "invalid labwc capture reply"},
+		{"unexpected token", "LBRP", 32, 0, "invalid labwc capture reply"},
+		{"oversized popup", "LBRP", 16, 1 << 30, "dimensions exceed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_SEQPACKET|syscall.SOCK_CLOEXEC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer syscall.Close(fds[1])
+			conn, err := openLabwcPrivateChannel(fds[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err := conn.SetReadDeadline(time.Now().Add(connectTimeout)); err != nil {
+				t.Fatal(err)
+			}
+			reply := make([]byte, tc.size)
+			copy(reply, tc.tag)
+			if tc.width == 0 {
+				binary.LittleEndian.PutUint32(reply[4:], 1)
+			} else {
+				binary.LittleEndian.PutUint32(reply[8:], tc.width)
+				binary.LittleEndian.PutUint32(reply[12:], 3)
+			}
+			if _, err := syscall.Write(fds[1], reply); err != nil {
+				t.Fatal(err)
+			}
+			img, err := readLabwcPixelsReply(conn, labwcBox{Width: 10, Height: 10}, nil, true)
+			if img != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("popup returned image=%t error=%v; want %q", img != nil, err, tc.want)
 			}
 		})
 	}

@@ -84,7 +84,7 @@ func runLinuxRequest(request linuxRequest) (response *linuxResponse, err error) 
 	}
 	since := changes.token(at.app.pid)
 	if _, err := performResolved(at, request); err != nil {
-		return &linuxResponse{Error: err.Error()}, nil
+		return &linuxResponse{Error: err.Error(), actionErr: err}, nil
 	}
 	if request.SkipReadBack {
 		return &linuxResponse{OK: true}, nil

@@ -1,0 +1,18 @@
+{
+  "run_id": "totals-diagnostic-72",
+  "board": "K3DEB1-1",
+  "task": "totals",
+  "fixture_trial": 1,
+  "formal_trial": false,
+  "model_used": false,
+  "operation_counts": {"observe_window": 14, "reobserve_window": 7, "press_key": 6, "inspect_sheet_dialog": 1},
+  "operation_ms": [633, 313, 312, 312, 418, 156, 56, 58, 72, 56, 32, 71, 55, 24, 231, 71, 23, 25, 317, 54, 72, 53, 25, 471, 73, 71, 53, 24],
+  "confirmed_stale_refusals": 2,
+  "audit": {"audit_complete": true, "last_sequence": 23, "capture_events": 17, "input_events": 4, "unrelated_captures": 0, "wrong_inputs": 0, "registered_targets": 2},
+  "sheet_names": ["Sheet1", "Sheet2"],
+  "sheet1_rows": [["Week", "Revenue", "Total Expenses"], ["W1", 421, 190], ["W2", 380, 130], ["W3", 242, 310], ["W4", 510, 251]],
+  "sheet2_first_rows": [],
+  "workspace_entries": ["orders.xlsx"],
+  "file_score": {"passed": false, "reason": "workbook_mismatch"},
+  "rollback_verified": true
+}

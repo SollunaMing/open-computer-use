@@ -38,6 +38,25 @@ type labwcView struct {
 	Content    labwcBox `json:"content"`
 }
 
+// labwc assigns ID zero to its first view. A missing or null ID must never
+// select that view, even when the rest of the metadata happens to match.
+func (v *labwcView) UnmarshalJSON(data []byte) error {
+	type wireView labwcView
+	var decoded struct {
+		wireView
+		ID *uint64 `json:"id"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.ID == nil {
+		return errors.New("labwc view lacks an explicit ID")
+	}
+	*v = labwcView(decoded.wireView)
+	v.ID = *decoded.ID
+	return nil
+}
+
 type labwcBox struct {
 	X      int `json:"x"`
 	Y      int `json:"y"`

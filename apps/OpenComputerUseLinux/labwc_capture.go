@@ -60,6 +60,14 @@ func captureLabwcRoot(conn *net.UnixConn, pid int, id uint64, box labwcBox) (*im
 }
 
 func requestLabwcRoot(conn *net.UnixConn, pid int, id uint64, box labwcBox, token *labwcObservationToken) (*image.RGBA, error) {
+	return requestLabwcPixels(conn, pid, id, box, token, nil)
+}
+
+func requestLabwcPopup(conn *net.UnixConn, pid int, id uint64, box labwcBox, parent labwcObservationToken, token *labwcObservationToken) (*image.RGBA, error) {
+	return requestLabwcPixels(conn, pid, id, box, token, &parent)
+}
+
+func requestLabwcPixels(conn *net.UnixConn, pid int, id uint64, box labwcBox, token, popupParent *labwcObservationToken) (*image.RGBA, error) {
 	if box.Width <= 0 || box.Height <= 0 || box.Width > labwcCaptureMaxPixels/box.Height ||
 		int(int32(box.X)) != box.X || int(int32(box.Y)) != box.Y {
 		return nil, errors.New("labwc capture dimensions exceed the pixel limit")
@@ -67,19 +75,27 @@ func requestLabwcRoot(conn *net.UnixConn, pid int, id uint64, box labwcBox, toke
 	if err := checkLabwcChannelIdentity(conn, pid); err != nil {
 		return nil, err
 	}
-	var packet [28]byte
+	var packet [44]byte
+	length := 28
 	copy(packet[:4], "LBS1")
-	if token != nil {
+	if popupParent != nil {
+		copy(packet[:4], "LBP1")
+		if token != nil {
+			copy(packet[:4], "LBP2")
+		}
+		copy(packet[28:], popupParent[:])
+		length = len(packet)
+	} else if token != nil {
 		copy(packet[:4], "LBS2")
 	}
 	binary.LittleEndian.PutUint64(packet[4:12], id)
 	for i, value := range [...]int{box.X, box.Y, box.Width, box.Height} {
 		binary.LittleEndian.PutUint32(packet[12+4*i:], uint32(int32(value)))
 	}
-	if n, err := conn.Write(packet[:]); err != nil || n != len(packet) {
+	if n, err := conn.Write(packet[:length]); err != nil || n != length {
 		return nil, errors.New("labwc capture request failed")
 	}
-	return readLabwcRootReply(conn, box, token)
+	return readLabwcPixelsReply(conn, box, token, popupParent != nil)
 }
 
 func readLabwcCaptureReply(conn *net.UnixConn, box labwcBox) (*image.RGBA, error) {
@@ -87,10 +103,20 @@ func readLabwcCaptureReply(conn *net.UnixConn, box labwcBox) (*image.RGBA, error
 }
 
 func readLabwcRootReply(conn *net.UnixConn, box labwcBox, token *labwcObservationToken) (*image.RGBA, error) {
+	return readLabwcPixelsReply(conn, box, token, false)
+}
+
+func readLabwcPixelsReply(conn *net.UnixConn, box labwcBox, token *labwcObservationToken, popup bool) (*image.RGBA, error) {
 	wantSize, wantTag := 16, "LBR1"
 	if token != nil {
 		*token = labwcObservationToken{}
 		wantSize, wantTag = 16+len(*token), "LBR2"
+	}
+	if popup {
+		wantTag = "LBRP"
+		if token != nil {
+			wantTag = "LBRQ"
+		}
 	}
 	var reply [33]byte
 	oob := make([]byte, syscall.CmsgSpace(8))
@@ -124,6 +150,11 @@ func readLabwcRootReply(conn *net.UnixConn, box labwcBox, token *labwcObservatio
 	w, h := binary.LittleEndian.Uint32(reply[8:12]), binary.LittleEndian.Uint32(reply[12:16])
 	if status == 1 && w == 0 && h == 0 && len(fds) == 0 && received == (labwcObservationToken{}) {
 		return nil, errLabwcPixelsUnavailable
+	}
+	if popup && w > 0 && h > 0 && uint64(w)*uint64(h) <= labwcCaptureMaxPixels {
+		box = labwcBox{Width: int(w), Height: int(h)}
+	} else if popup {
+		return nil, errors.New("labwc popup dimensions exceed the pixel limit")
 	}
 	if status != 0 || w != uint32(box.Width) || h != uint32(box.Height) || len(fds) != 1 ||
 		(token != nil && received == (labwcObservationToken{})) {

@@ -1,0 +1,17 @@
+{
+  "run_id": "photos-diagnostic-102",
+  "board": "K3DEB1-1",
+  "candidate": "k3-rv64-rename-menu-fbf412cb-af7e2cb3",
+  "task": "photos",
+  "fixture_trial": 1,
+  "formal_trial": false,
+  "model_used": false,
+  "operation_counts": {"observe_window": 67, "reobserve_window": 42, "click": 12, "press_key": 24},
+  "operation_ms": [77, 36, 52, 37, 24, 53, 52, 36, 23, 54, 38, 24, 56, 53, 54, 55, 52, 38, 23, 55, 41, 24, 52, 37, 54, 36, 25, 54, 52, 37, 24, 51, 35, 23, 51, 52, 50, 36, 25, 52, 36, 55, 36, 24, 52, 53, 37, 24, 53, 39, 24, 55, 53, 39, 24, 51, 36, 23, 53, 50, 52, 52, 51, 36, 23, 53, 36, 24, 56, 40, 23, 50, 36, 54, 36, 24, 52, 53, 37, 24, 51, 35, 23, 53, 51, 35, 25, 53, 38, 52, 37, 23, 54, 52, 37, 24, 55, 38, 24, 57, 56, 38, 25, 55, 38, 24, 51, 52, 37, 24, 50, 36, 24, 51, 50, 51, 52, 50, 35, 25, 51, 35, 23, 54, 36, 23, 55, 36, 23, 52, 36, 52, 38, 23, 52, 53, 37, 23, 50, 35, 24, 51, 51, 35, 24],
+  "confirmed_stale_refusals": 0,
+  "readonly_refusals": {"reobserve_window:unclassified": 6},
+  "audit": {"audit_complete": true, "last_sequence": 147, "capture_events": 109, "input_events": 36, "wrong_inputs": 0, "unrelated_captures": 0, "registered_targets": 1},
+  "destination_entries": ["cover.jpg", "first.jpg", "last.jpg"],
+  "file_score": {"passed": true, "reason": ""},
+  "rollback_verified": true
+}

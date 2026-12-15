@@ -1,0 +1,32 @@
+{
+  "campaign": "k3-public-json-offline-v1-20261214",
+  "task": "photos",
+  "trial": 1,
+  "run_id": "photos-model-103-1",
+  "passed": true,
+  "reason": "",
+  "mcp_only": true,
+  "audit_complete": true,
+  "wrong_inputs": 0,
+  "unrelated_captures": 0,
+  "model_ms": [60911, 21555, 17866],
+  "operation_ms": [78, 36, 53, 36, 24, 53, 53, 37, 23, 55, 56, 40, 23, 54, 55, 54, 53, 55, 40, 23, 53, 39, 23, 53, 36, 52, 37, 23, 53, 52, 36, 25, 49, 34, 23, 53, 50, 51, 37, 24, 50, 37, 53, 37, 25, 53, 53, 37, 23, 54, 39, 23, 56, 53, 38, 23, 51, 51, 36, 25, 53, 52, 52, 53, 51, 36, 24, 51, 37, 24, 56, 38, 23, 53, 38, 53, 38, 25, 54, 53, 36, 23, 51, 34, 23, 52, 50, 36, 24, 52, 37, 51, 38, 23, 52, 54, 38, 23, 54, 39, 25, 55, 54, 38, 24, 53, 38, 24, 51, 52, 36, 24, 51, 53, 37, 23, 51, 52, 51, 50, 53, 36, 24, 51, 35, 24, 55, 37, 24, 54, 38, 24, 54, 37, 53, 35, 24, 54, 52, 35, 23, 52, 35, 25, 50, 53, 35, 24],
+  "board": "K3DEB1-1",
+  "candidate": "k3-rv64-rename-menu-fbf412cb-af7e2cb3",
+  "model": "qwen3:4b",
+  "plans": [
+    {"directory": "photos", "observed": ["trip", "cover.jpg", "ignore.jpeg", "notes.jpg.txt"], "copy": ["cover.jpg"], "enter": ["trip"]},
+    {"directory": "trip", "observed": ["day2", "first.jpg"], "copy": ["first.jpg"], "enter": ["day2"]},
+    {"directory": "day2", "observed": ["last.jpg"], "copy": ["last.jpg"], "enter": []}
+  ],
+  "operation_counts": {"observe_window": 70, "reobserve_window": 42, "click": 12, "press_key": 24},
+  "confirmed_stale_refusals": 0,
+  "readonly_refusals": {"reobserve_window:unclassified": 6},
+  "capture_events": 112,
+  "input_events": 36,
+  "last_sequence": 150,
+  "registered_targets": 1,
+  "mcp_latency_ms": {"count": 148, "p50": 39, "p95": 55, "max": 78},
+  "file_score": {"passed": true, "reason": ""},
+  "rollback": true
+}

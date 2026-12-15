@@ -40,8 +40,9 @@ type contentItem struct {
 }
 
 type toolCallResult struct {
-	Content []contentItem `json:"content"`
-	IsError bool          `json:"isError"`
+	Content           []contentItem     `json:"content"`
+	IsError           bool              `json:"isError"`
+	StructuredContent map[string]string `json:"structuredContent,omitempty"`
 }
 
 func textResult(text string, isError bool) toolCallResult {
@@ -199,6 +200,8 @@ type linuxRequest struct {
 	screenshotWindow atspiRef
 	labwc            *labwcToolSession
 	observation      *labwcToolObservation
+	reobserve        *labwcToolObservation
+	pin              *labwcWindowPin
 	labwcKey         labwcKeyStroke
 }
 
@@ -215,10 +218,11 @@ func (limit textLimit) runtimeValue() any {
 }
 
 type linuxResponse struct {
-	OK       bool         `json:"ok"`
-	Text     string       `json:"text,omitempty"`
-	Error    string       `json:"error,omitempty"`
-	Snapshot *appSnapshot `json:"snapshot,omitempty"`
+	actionErr error
+	OK        bool         `json:"ok"`
+	Text      string       `json:"text,omitempty"`
+	Error     string       `json:"error,omitempty"`
+	Snapshot  *appSnapshot `json:"snapshot,omitempty"`
 }
 
 type service struct {
@@ -235,6 +239,35 @@ func (s *service) callTool(name string, args map[string]any) toolCallResult {
 	switch name {
 	case "list_apps":
 		return s.listApps()
+	case "observe_window":
+		return s.observeWindow(args)
+	case "observe_window_popup":
+		return s.observeWindowPopup(args, false)
+	case "observe_window_popup_for_click":
+		return s.observeWindowPopup(args, true)
+	case "click_window_popup":
+		return s.clickWindowPopup(args)
+	case "inspect_sheet_dialog":
+		return s.inspectSheetDialog(args)
+	case "inspect_export_dialog":
+		return s.inspectExportDialog(args)
+	case "inspect_export_target":
+		return s.inspectExportTarget(args)
+	case "inspect_window_document":
+		return s.inspectWindowDocument(args)
+	case "inspect_bookmark_manager":
+		return s.inspectBookmarkManager(args)
+	case "inspect_bookmark_editor":
+		return s.inspectBookmarkEditor(args)
+	case "inspect_rename_field":
+		return s.inspectObservedAX(args, readRenameField)
+	case "inspect_rename_menu":
+		return s.inspectObservedAX(args, readRenameMenu)
+	case "reobserve_window":
+		if len(args) != 2 || s.labwc == nil {
+			return textResult("reobserve_window requires a controlled labwc session, app and observation_id.", true)
+		}
+		return s.reobserveWindow(requiredString(args, "app"), optionalString(args, "observation_id"))
 	case "get_app_state":
 		maxTreeNodes, err := optionalPositiveInt(args, "max_tree_nodes")
 		if err != nil {
@@ -636,6 +669,18 @@ func (s *service) actionResult(app string, request linuxRequest) toolCallResult 
 			return textResult(err.Error(), true)
 		}
 		if !response.OK {
+			// Only an explicit refusal of this observed input can authorize
+			// a new decision. Never infer delivery from human-readable text.
+			var failure *toolError
+			if s.labwc != nil && request.observation != nil && request.observation.id != "" &&
+				errors.As(response.actionErr, &failure) && failure.code == codeStale && failure.delivery == deliveryNotDelivered {
+				result := textResult("Observation changed; no input sent.", true)
+				result.StructuredContent = map[string]string{
+					"code": failure.code, "delivery": failure.delivery, "tool": request.Tool,
+					"app": request.App, "observation_id": request.observation.id,
+				}
+				return result
+			}
 			return textResult(response.Error, true)
 		}
 		// Keep AX indexes, but an action may have changed the picture. Require a fresh observation
@@ -1921,6 +1966,14 @@ func handleMCPRequest(request map[string]any, svc *service) map[string]any {
 	case "tools/list":
 		tools := toolDefinitions()
 		if svc.labwc != nil {
+			tools = append(tools, labwcReobserveTool())
+			if !actionReadBackEnabled() {
+				tools = append(tools, labwcPinTool(), labwcPopupTool(), labwcDialogInspectionTool(), labwcExportInspectionTool(), labwcExportTargetTool(),
+					labwcRenameInspectionTool(), labwcRenameMenuInspectionTool(), labwcDocumentInspectionTool(), labwcBookmarkInspectionTool(), labwcBookmarkEditorInspectionTool())
+				if svc.labwc.capture != nil && svc.labwc.click != nil {
+					tools = append(tools, labwcPopupInputTools()...)
+				}
+			}
 			for _, tool := range tools {
 				switch tool.Name {
 				case "click":

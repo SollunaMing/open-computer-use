@@ -1,0 +1,20 @@
+{
+  "run_id": "profit-diagnostic-58c",
+  "board": "K3DEB1-1",
+  "suite": "public-json-offline-v1",
+  "task": "profit",
+  "fixture_trial": 1,
+  "formal_trial": false,
+  "model_used": false,
+  "file_score": {"passed": true, "reason": ""},
+  "workspace_entries": ["orders.xlsx"],
+  "cached_values_d1_d5": ["Profit", 231, 250, -68, 259],
+  "formulas_d1_d5": ["Profit", "=B2-C2", "=B3-C3", "=B4-C4", "=B5-C5"],
+  "operation_counts": {"observe_window": 44, "reobserve_window": 39, "press_key": 35},
+  "confirmed_stale_refusals": 10,
+  "readonly_refusals": {"observe_window:app_resolution_failed": 4, "reobserve_window:unclassified": 4},
+  "audit": {"audit_complete": true, "last_sequence": 106, "registered_targets": 1, "capture_events": 79, "input_events": 25, "unrelated_captures": 0, "wrong_inputs": 0},
+  "mcp_latency_ms": {"count": 118, "p50": 56, "p95": 312, "max": 632},
+  "operation_ms": [632, 312, 312, 319, 371, 119, 55, 82, 75, 57, 30, 71, 55, 23, 72, 56, 23, 74, 56, 22, 73, 56, 43, 74, 57, 21, 72, 55, 64, 74, 57, 23, 161, 55, 73, 55, 23, 75, 56, 24, 75, 57, 22, 72, 55, 24, 74, 57, 24, 72, 55, 25, 73, 57, 23, 71, 56, 23, 118, 55, 104, 56, 24, 104, 56, 72, 55, 22, 74, 58, 23, 73, 56, 24, 73, 57, 24, 72, 55, 24, 73, 55, 23, 73, 56, 24, 74, 55, 23, 74, 56, 24, 74, 56, 24, 72, 56, 23, 74, 57, 29, 72, 56, 25, 75, 58, 40, 72, 56, 23, 75, 58, 22, 407, 59, 74, 57, 25],
+  "rollback_verified": true
+}

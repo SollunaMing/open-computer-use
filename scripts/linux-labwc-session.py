@@ -113,6 +113,8 @@ def run(args):
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             stack.callback(signal.signal, sig, signal.signal(sig, request_stop))
         labwc_cmd = [str(pair / "labwc"), "-C", str(config)]
+        if getattr(args, "lxqt_session", False):
+            labwc_cmd.extend(("-S", "/usr/bin/lxqt-session"))
         mcp_cmd = [str(pair / "open-computer-use"), "mcp"]
         channels = []
         for name in ("capture", "click", "keyboard") if args.keyboard else ("capture", "click"):
@@ -122,8 +124,21 @@ def run(args):
             channels.append((mcp_end, labwc_end))
             labwc_cmd.extend((f"--computer-use-{name}-fd", str(labwc_end.fileno())))
             mcp_cmd.extend((f"--labwc-{name}-fd", str(mcp_end.fileno())))
-        labwc = subprocess.Popen(labwc_cmd, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr,
-                                 pass_fds=tuple(end.fileno() for _, end in channels))
+        audit_fd = getattr(args, "audit_fd", None)
+        env.pop("LABWC_COMPUTER_USE_AUDIT_FD", None)
+        compositor_env = env.copy()
+        fds = tuple(end.fileno() for _, end in channels)
+        if audit_fd is not None:
+            if audit_fd < 3 or any(audit_fd in (a.fileno(), b.fileno()) for a, b in channels):
+                raise ValueError("audit requires a separate inherited descriptor")
+            compositor_env["LABWC_COMPUTER_USE_AUDIT_FD"] = str(audit_fd)
+            fds += (audit_fd,)
+        try:
+            labwc = subprocess.Popen(labwc_cmd, env=compositor_env, stdin=subprocess.DEVNULL,
+                                     stdout=sys.stderr, pass_fds=fds)
+        finally:
+            if audit_fd is not None:
+                os.close(audit_fd)
         stack.callback(stop, labwc)
         for _, end in channels:
             end.close()
@@ -159,6 +174,8 @@ def main():
     parser.add_argument("--expect-release", required=True)
     parser.add_argument("--config-dir", required=True, type=Path)
     parser.add_argument("--keyboard", action="store_true", help="also grant the private keyboard capability")
+    parser.add_argument("--lxqt-session", action="store_true", help="run the installed LXQt session as a compositor child")
+    parser.add_argument("--audit-fd", type=int, help="pass a trusted private audit descriptor to labwc only")
     args = parser.parse_args()
     if args.expect_release == "none" or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", args.expect_release):
         parser.error("invalid release name")

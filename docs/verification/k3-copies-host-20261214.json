@@ -1,0 +1,35 @@
+{
+  "scope": "isolated x86_64 headless labwc; not a board or official V2 trial",
+  "suite": "public-json-offline-v1",
+  "source_id": "6f56bf42-85b8-4fbb-8e06-6c44960184ba",
+  "task": "copies",
+  "model": "qwen2.5:0.5b",
+  "model_role": "source and ordered destination plan from instruction and OCR names",
+  "executor_role": "pinned MCP clicks, shortcuts and navigation, scripted by the fixture",
+  "development": [
+    {"trial": 1, "passed": false, "reason": "workspace_mismatch", "detail": "Selected source absent from OCR while locating a directory", "inference_ms": [15483,5292], "operation_ms": [25,22,32,24,20,26,15,14,27]},
+    {"trial": 2, "passed": false, "reason": "workspace_mismatch", "detail": "All folders visited, file score failed; separate timing diagnostic isolated early copy", "inference_ms": [16266,6077], "operation_ms": [19,14,21,16,18,37,18,23,37,14,25,15,10,23,15,14,28,14,15,18,12,12,16,14,20,16,18,21,15,15,24,14,13,26,12,10,22,20,20,12,11,20,11,13,18,9,10,22,12,15,28,15,11]},
+    {"trial": 3, "passed": true, "reason": "", "inference_ms": [16905,5203], "operation_ms": [18,23,30,22,15,35,24,20,22,22,22,14,13,20,14,15,27,19,17,25,20,15,23,12,15,27,19,26,19,13,24,20,11,24,19,17,21,10,11,20,16,30,9,10,20,11,9,21,14,13,23,9,12,25,16,12]}
+  ],
+  "fixed_build_sha256": {
+    "k3_calc.py": "ecd183950a159ae78f53a56e9eef8936fffbb2aa05e3c5c28f32ecb9a6dc6f9a",
+    "k3_offline.py": "f92fec21f6e23961b7e8ddaee4bd4e07bf79716f34f0f2b67e3284a741d89aa2",
+    "labwc": "07aec61c76fee698b34cb82ed8b7622b83b80c8f4314c80a9000f18790613f28",
+    "labwc_copies_fixture.py": "5b803a4755ee0aee26761aae3e295d4bf5b023740d6e7ae84e842b4579a777c4",
+    "labwc_files_fixture.py": "0998a9b492cf0582da2fd332312d5569c848e822838e03d05cfc2198ae20fc69",
+    "labwc_local_choice.py": "b4537b80867124fee5b654a95cbbfe09f4e7ab67253baa0c492bec893da8d5de",
+    "labwc_mcp_client.py": "3060e604103a5d8f02b56c3e2c19f953622ef6806e57bdda227a52e912327378",
+    "linux-labwc-mcp-smoke.py": "0310e1361bc0ddc71e7e816704e354b9bf92d581ac73c193eb5be1a03ad75f9b",
+    "linux-labwc-session.py": "635de2618cb9e70c6dd4999e3cfc22cba5b1a60ece3302fa811cb92bab8ff9c3",
+    "ocu-amd64": "0ba8d4565fd2991167faad3d613d19ce23ed70d36e03934418e38ad3d3be47a6",
+    "pcmanfm-qt": "b8b2088de1f2331d665235b96984a112eb4827f9e63153fe69c0e7fe74298cb3"
+  },
+  "fixed_build_operation_latency_exclusions": [
+    {"trial": 2, "reason": "count_conflict", "reported_count": 56, "listed_count": 61, "reported_p50_ms": 16, "reported_p95_ms": 26, "note": "List preserved as recorded. Exclude this trial from operation latency statistics, not from file scoring."}
+  ],
+  "fixed_build": [
+    {"trial": 1, "start_utc": "2026-12-14T09:20:37.184805Z", "exit_code": 0, "passed": true, "reason": "", "destinations": ["dir1","dir2","dir3"], "inference_ms": [16150,5199], "operation_ms": [30,13,22,14,17,29,27,22,25,22,21,17,13,31,15,15,19,14,18,24,13,14,23,19,17,22,17,27,18,12,27,12,13,25,10,14,19,18,12,24,17,25,22,18,24,15,13,23,12,16,21,10,14,22,12,14]},
+    {"trial": 2, "start_utc": "2026-12-14T09:21:14.261890Z", "exit_code": 0, "passed": true, "reason": "", "destinations": ["dir1","dir2","dir3"], "inference_ms": [5533,5509], "operation_ms": [23,19,20,14,13,31,22,22,22,25,23,13,17,23,23,16,26,12,16,18,16,26,13,13,20,14,12,23,13,15,22,14,13,18,16,22,14,12,23,13,15,22,14,13,21,16,23,14,14,21,11,14,24,16,16,22,12,13,26,13,10]},
+    {"trial": 3, "start_utc": "2026-12-14T09:21:40.412196Z", "exit_code": 0, "passed": true, "reason": "", "destinations": ["dir1","dir2","dir3"], "inference_ms": [4927,5033], "operation_ms": [23,18,30,19,16,33,30,27,23,20,23,15,13,26,21,17,23,16,16,23,19,13,19,10,14,24,22,25,10,10,27,10,16,21,10,11,20,9,10,18,12,19,17,14,19,14,17,21,12,13,17,10,10,27,11,11]}
+  ]
+}

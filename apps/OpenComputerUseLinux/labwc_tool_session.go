@@ -25,16 +25,22 @@ type labwcToolSession struct {
 	capture, click *net.UnixConn
 	keyboard       *net.UnixConn
 	active         *labwcToolObservation
+	popup          *labwcPopupObservation
 }
 
 type labwcToolObservation struct {
-	id       string
-	token    labwcObservationToken
-	expires  time.Time
-	window   atspiRef
-	instance int
-	view     uint64
-	content  labwcBox
+	id          string
+	token       labwcObservationToken
+	expires     time.Time
+	window      atspiRef
+	instance    int
+	view        uint64
+	content     labwcBox
+	app         appDescriptor
+	windowTitle string
+	owner       int
+	title       string
+	activated   bool
 }
 
 func runControlledLabwcMCP(args []string, stdin io.Reader, stdout io.Writer) error {
@@ -125,11 +131,23 @@ func labwcContentFrame(box labwcBox) frame {
 	return frame{X: float64(box.X), Y: float64(box.Y), Width: float64(box.Width), Height: float64(box.Height)}
 }
 
-func (s *labwcToolSession) captureWindow(window *accessible, snapshot *appSnapshot) error {
+func (s *labwcToolSession) captureWindow(window *accessible, snapshot *appSnapshot, previous *labwcToolObservation, pin *labwcWindowPin) error {
 	s.active = nil
+	s.popup = nil
 	pid, view, err := controlledLabwcView(window)
 	if err != nil {
 		return err
+	}
+	if previous != nil && !previous.matchesView(window.ref(), pid, view) {
+		return refusal(codeStale, "observed window changed before recapture")
+	}
+	if pin != nil {
+		if !pin.matches(snapshot.App.PID, pid, view) {
+			return refusal(codeStale, "pinned window mismatch before capture")
+		}
+		bounds := labwcContentFrame(view.Content)
+		snapshot.WindowBounds = &bounds
+		snapshot.WindowTitle = view.Title
 	}
 	if !snapshot.WindowBounds.usable() || *snapshot.WindowBounds != labwcContentFrame(view.Content) {
 		return errors.New("window geometry changed during observation; read the window again")
@@ -139,6 +157,7 @@ func (s *labwcToolSession) captureWindow(window *accessible, snapshot *appSnapsh
 		return err
 	}
 	obs := &labwcToolObservation{id: hex.EncodeToString(nonce[:]), window: window.ref(),
+		app: snapshot.App, windowTitle: snapshot.WindowTitle, owner: view.PID, title: view.Title, activated: view.Activated,
 		instance: pid, view: view.ID, content: view.Content, expires: time.Now().Add(labwcObservationLifetime)}
 	img, err := requestLabwcRoot(s.capture, pid, view.ID, view.Content, &obs.token)
 	if err != nil {
@@ -200,7 +219,7 @@ func (s *labwcToolSession) sendObservedInput(window *accessible, request linuxRe
 		return refusal(codeStale, "window or observation changed; no input sent")
 	}
 	pid, view, err := controlledLabwcView(window)
-	if err != nil || pid != obs.instance || view.ID != obs.view || view.Content != obs.content || !time.Now().Before(obs.expires) {
+	if err != nil || !obs.matchesView(window.ref(), pid, view) || !time.Now().Before(obs.expires) {
 		return refusal(codeStale, "labwc window or observation changed; no input sent")
 	}
 	channel := s.click
