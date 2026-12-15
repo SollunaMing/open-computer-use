@@ -1,5 +1,7 @@
 # 架构总览
 
+Linux 独立登录入口见 [K3 LXQt 会话](k3-lxqt.md)：未配置宿主时不创建控制通道，显式配置时以私有管道连接一个可信宿主。客户端退出不注销桌面。
+
 这个仓库当前已经从模板收敛成一个本地 `computer-use` 项目。主线仍是 Swift 实现的 macOS automation MCP server，同时新增了实验性的 Windows 和 Linux runtime，用独立 Go 二进制暴露同一组 9 个 native Computer Use tools；Codex plugin 再在 native MCP 之上增加持久 Node.js REPL，向模型暴露 `js` / `js_reset`。
 
 ## 当前目录结构

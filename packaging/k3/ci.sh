@@ -5,7 +5,7 @@ python3 -B packaging/k3/test_session.py
 go -C apps/OpenComputerUseLinux test -buildvcs=false -count=1 ./...
 go -C apps/OpenComputerUseLinux vet -buildvcs=false ./...
 for test in client rollback-dropin boot-units board-trial; do
-    python3 -I -B "scripts/tests/linux-labwc-$test-test.py"
+    PYTHONPATH="$PWD/scripts/tests:$PWD/scripts" python3 -B "scripts/tests/linux-labwc-$test-test.py"
 done
 if [ "$#" -gt 0 ]; then
     dir=docs/verification/k3-board-mcp-formal
