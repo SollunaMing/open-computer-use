@@ -74,6 +74,7 @@ func (s *service) observeWindowPopup(args map[string]any, forClick bool) toolCal
 		return err == nil && obs.matchesView(window.ref(), pid, view) && time.Now().Before(obs.expires)
 	}
 	if !check() {
+		failed.StructuredContent = map[string]string{"reason": "parent_unverified"}
 		return failed
 	}
 	var token labwcObservationToken
@@ -83,12 +84,14 @@ func (s *service) observeWindowPopup(args map[string]any, forClick bool) toolCal
 	}
 	img, err := requestLabwcPopup(s.labwc.capture, obs.instance, obs.view, obs.content, obs.token, tokenOut)
 	if err != nil {
+		failed.StructuredContent = map[string]string{"reason": "popup_capture_rejected"}
 		if !errors.Is(err, errLabwcPixelsUnavailable) {
 			s.labwc.capture.Close()
 		}
 		return failed
 	}
 	if !check() {
+		failed.StructuredContent = map[string]string{"reason": "parent_changed"}
 		return failed
 	}
 	var encoded bytes.Buffer

@@ -119,6 +119,35 @@ func TestDragBetweenProtocol(t *testing.T) {
 	}
 }
 
+func TestDragBetweenFocusOptIn(t *testing.T) {
+	for _, value := range []any{true, false, "true", 1, nil} {
+		f := newScrollFixture(t)
+		dst := dropTarget(t, f, false)
+		f.service.labwc.active, f.service.labwc.drop = f.obs, dst
+		args := dropArgs(f, dst)
+		args["focus_destination"] = value
+		focus, ok := value.(bool)
+		if !ok {
+			if !f.service.callTool("drag_between", args).IsError {
+				t.Fatal("invalid opt-in accepted")
+			}
+			requireNoChannelInput(t, f.conn, f.peer)
+			continue
+		}
+		done := textPeerExchange(t, f.peer, uint32(f.obs.instance), []byte{0}, false, func(p []byte) error {
+			if len(p) != 52 || string(p[:4]) != map[bool]string{true: "LBX2", false: "LBX1"}[focus] {
+				return fmt.Errorf("wrong focus mode")
+			}
+			return nil
+		})
+		result := f.service.callTool("drag_between", args)
+		_ = f.conn.Close()
+		if err := <-done; err != nil || result.IsError {
+			t.Fatalf("%v: %+v", err, result)
+		}
+	}
+}
+
 func TestDragBetweenRejectsUnboundOrDuplicateTarget(t *testing.T) {
 	for name, prepare := range map[string]func(*scrollFixture, *labwcToolObservation) map[string]any{
 		"missing target": func(f *scrollFixture, target *labwcToolObservation) map[string]any {

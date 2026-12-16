@@ -16,7 +16,8 @@ func labwcDropTools() []toolDefinition {
 		Description: "Request native copy drag from a freshly observed focused source to a reserved window in a different process. Verify the effect; never replay uncertain input.",
 		InputSchema: objectSchema(map[string]any{"app": fields["app"], "observation_id": fields["observation_id"],
 			"target_app": stringProperty("Reserved PID"), "target_observation_id": stringProperty("Reserved destination observation"),
-			"from_x": integerProperty("Source image X"), "from_y": integerProperty("Source image Y"),
+			"focus_destination": map[string]any{"type": "boolean", "description": "Request focus on the recipient after accepted copy, without raising it. Verify separately."},
+			"from_x":            integerProperty("Source image X"), "from_y": integerProperty("Source image Y"),
 			"to_x": integerProperty("Destination image X"), "to_y": integerProperty("Destination image Y"),
 		}, []string{"app", "observation_id", "target_app", "target_observation_id", "from_x", "from_y", "to_x", "to_y"})}}
 }
@@ -32,7 +33,15 @@ func (s *service) observedDrop(tool string, args map[string]any) toolCallResult 
 	dst := l.drop
 	l.drop = nil
 	prepare := tool == "prepare_drop"
-	if app == "" || id == "" || (prepare && len(args) != 2) || (!prepare && len(args) != 8) {
+	focus, hasFocus := args["focus_destination"]
+	count := 8
+	if hasFocus {
+		if _, ok := focus.(bool); !ok || prepare {
+			return invalid
+		}
+		count++
+	}
+	if app == "" || id == "" || (prepare && len(args) != 2) || (!prepare && len(args) != count) {
 		return invalid
 	}
 	snap := s.currentSnapshot(app)
@@ -62,6 +71,9 @@ func (s *service) observedDrop(tool string, args map[string]any) toolCallResult 
 		}
 		packet = buf[:]
 		copy(packet, "LBX1")
+		if focus == true {
+			copy(packet, "LBX2")
+		}
 		copy(packet[20:], dst.token[:])
 		limits := [4]int{obs.content.Width, obs.content.Height, dst.content.Width, dst.content.Height}
 		for i, key := range []string{"from_x", "from_y", "to_x", "to_y"} {

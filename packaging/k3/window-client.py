@@ -55,6 +55,9 @@ class Window:
             '--user-data-dir=' + str(root / 'profile'), '--app=' + page.as_uri()],
             env=api['private_env'](root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
+        self.bind(stack, title)
+
+    def bind(self, stack, title):
         stack.callback(self.stop)
         self.pid = self.proc.pid
         self.title = title

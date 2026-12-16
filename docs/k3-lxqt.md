@@ -7,7 +7,7 @@
 先在包目录核验 `sha256sum -c SHA256SUMS`，再执行：
 
 ```sh
-sudo apt install ./k3-ocu-lxqt_1.1.6+k3.7~m3.9_riscv64.deb
+sudo apt install ./k3-ocu-lxqt_1.1.6+k3.7~m3.21_riscv64.deb
 dpkg -V k3-ocu-lxqt
 ```
 
@@ -48,9 +48,15 @@ window.step(lambda png: {'tool': 'commit_text', 'text': '合成样例 K3'})
 
 `place_window` 仅用于已聚焦的浮动窗口，`x,y` 为内容左上角在合成器布局中的逻辑坐标（不是截图内像素），`width,height` 为内容尺寸。边框须全部留在当前输出的可用区域内；不隐式激活其他窗口，不解除最大化或平铺。必须重新观察几何和图像才能确认客户端已接受新尺寸。`window-client.py` 是双 Chromium 合成验证宿主，需足够宽的显示区域（建议 1280×720 或以上），不要用于个人浏览器配置。
 
-跨窗口复制使用 `drag_between(source, target, decide)`，不扩展单窗 `drag` 的权限。宿主绑定同一会话的两个不同进程和窗口，分别按各自图像坐标决策；先重新观察并以 `prepare_drop` 保留非激活目标，再重观察聚焦源。仅当两张新图分别与决策图逐字节匹配时才提交。只能在授权的隔离会话中使用，勿同时操作物理输入设备。当前实现需要源内有沿目标水平方向至少 24 像素的起拖空间，目标不得在悬停时重绘。应用接收效果须另验，不重放未知投递。
+跨窗口复制使用 `drag_between(source, target, decide)`，不扩展单窗 `drag` 的权限。宿主绑定同一会话的两个不同进程和窗口，分别按各自图像坐标决策；先重新观察并以 `prepare_drop` 保留非激活目标，再重观察聚焦源。仅当两张新图分别与决策图逐字节匹配时才提交。只能在授权的隔离会话中使用，勿同时操作物理输入设备。需要源内沿目标水平方向至少 24 像素的起拖空间。进入目标前严格校验提交序号；m3.21 进入后若目标重绘，须同一窗口完整逻辑像素与进入前一致，且仍在原截止时间内。应用接收效果须另验，不重放未知投递。
 
 用随包 `drop-client.py` 作为私有宿主，保留同目录其他三个宿主供加载。此例用双 Chromium 窗口验证 `text/plain` 随机值复制，成功标记 `PASS: drop client completed`。不代表支持文件移动、同进程多窗或所有数据格式。
+
+## 文件复制候选版 m3.21
+
+双仓 `feat/k3-file-drop`，固定合成器 `6b51cfbad474435ec91f461d4ca41c31d798d1fa`。仅在授权独占的隔离会话使用。需 GTK3、Python GI、PCManFM-Qt 2.3、dbus-daemon 和 gdbus。按原宿主方式，将 `/usr/share/doc/k3-ocu-lxqt/file-client.py` 复制到隔离用户私有配置目录作为宿主，确保没有旧 result.log 和 events.log；不要在普通桌面运行。用 `python3 -IB packaging/k3/test_file_drop.py` 可无显示离线验证拒绝条件。
+
+样例创建单个随机内容中文文件，GTK3 提供 `libfm/files` 和 `text/uri-list`，PCManFM-Qt 在私有总线打开空目录。决策等待 2.1 秒后双窗重观察。`drag_between` 新参数 `focus_destination=true` 显式请求接受后聚焦同工作区目标并同步落点，不抬窗；默认仍用 LBX1。原生 COPY 回执不证明复制。仅针对已核验的 180×83 英文菜单全 PNG 摘要，使用唯一直接弹窗的一次性凭证点 Copy here。主题、字体、语言、缩放或渲染差异均可能拒绝；不要盲换摘要。无通用菜单识别、移动、链接、多文件或跨设备保证。投递未知不重放。源身份不变、独立副本和目录项在应用退出前后均须通过校验。
 
 ## 源码基线与 CI
 

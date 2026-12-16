@@ -184,9 +184,9 @@ class ControlledWindow:
         return "queued"
 
 
-def drag_between(source: ControlledWindow, target: ControlledWindow, decide: Callable) -> str:
+def drag_between(source: ControlledWindow, target: ControlledWindow, decide: Callable, *, focus_destination=False) -> str:
     """Reobserve both trusted pins after inference; the destination has no standalone input authority."""
-    if (source._call is not target._call or source._pid == target._pid
+    if (type(focus_destination) is not bool or source._call is not target._call or source._pid == target._pid
             or source._pin['compositor_pid'] != target._pin['compositor_pid']
             or source._pin['view_id'] == target._pin['view_id']):
         raise ValueError('expected distinct pinned processes in one controlled session')
@@ -210,7 +210,7 @@ def drag_between(source: ControlledWindow, target: ControlledWindow, decide: Cal
     try:
         result = source._request('drag_between', observation_id=current[0], target_app=str(target._pid),
                                  target_observation_id=fresh[0], from_x=coords[0], from_y=coords[1],
-                                 to_x=coords[2], to_y=coords[3])
+                                 to_x=coords[2], to_y=coords[3], **({'focus_destination': True} if focus_destination else {}))
     except Exception as error:
         raise DeliveryUnknown('drag delivery unconfirmed') from error
     if confirmed_stale_refusal(result, 'drag_between', str(source._pid), current[0]):
