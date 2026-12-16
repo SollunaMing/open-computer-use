@@ -30,6 +30,22 @@ install -m700 /usr/share/doc/k3-ocu-lxqt/smoke-client.py "$dir/client"
 
 自定义客户端采用**宿主读写已连接的 stdio**，不监听网络，不是重复启动独立 OCU 的通用 MCP Server 配置。将可信的可执行宿主装为上述 `client`，目录及文件均为当前用户拥有的 0700，路径不含符号链接。用 stdout 发每行一个 JSON-RPC 请求、stdin 收响应、stderr 写诊断，握手后调用 `tools/list`。`OCU_COMPOSITOR_PID` 指明当前合成器；宿主用自己启动的应用 PID、精确视图 ID 和 `observe_window` 绑定，再用 `reobserve_window` 换取凭证。投递状态不明时停止。宿主退出会关闭通道，桌面继续运行；重新登录才重新授权。禁止将应用日志写进协议流。
 
+## M3 开发分支：受控操作
+
+`feat/k3-m3` 使用配套合成器，版本由打包脚本固定。以下工具不属于 M2 的 `1.1.6+k3.6`。使用受信任宿主构造 `ControlledWindow`，传入启动的应用 PID、当前合成器 PID 和精确视图 ID。宿主调用 `step`；决策函数只返回动作，不能指定应用或凭证：
+
+```python
+window.step(lambda png: {'tool': 'scroll', 'x': 200, 'y': 180, 'direction': 'down', 'steps': 2})
+# 另一次独立决策，已确认目标编辑框处于输入状态时才提交：
+window.step(lambda png: {'tool': 'commit_text', 'text': '合成样例 K3'})
+```
+
+受控 `scroll` 使用窗口图片像素和 1–8 个滚轮刻度，不接受普通模式的元素索引和页数。`commit_text` 是独立的 Wayland text-input-v3 提交，要求当前输入法与唯一启用的编辑器可用，不使用剪贴板、不更改键盘布局。传入 1–1024 字节可打印 UTF-8 文本，不允许换行、控制符和替换字符。不能把窗口级绑定理解成控件级授权，密码或敏感输入不得使用。缺少协议支持、焦点不符或正在组词时必须停止。
+
+`queued` 只表示请求已投递。必须独立观察结果；未确认投递时不要重试。对隔离测试用户可将上文的订单验证宿主换为随包的 `scroll-client.py`，单独启用即可。每次只配置一个宿主。
+
+中文试验使用随包的 `text-client.py` 作为唯一宿主，保留包中的 `scroll-client.py` 供其加载。需要 `gdbus`、fcitx5、LibreOffice GTK3、Chromium 和 Pillow。默认依次启动两个临时应用配置，结果日志应同时出现 `Chromium Wayland IME text committed`、`Calc GTK3 Wayland IME text verified by EXACT formula` 和 `text client completed`。该验证不保存试验工作簿。
+
 ## 源码基线与 CI
 
 使用三个仓库的 `maint/k3-lxqt` 分支。构建包时 OCU 源码为 `d3939424e6053b5b66b9c707ca7228fd57621d6a`（后续 CI 和说明不改变包内容），合成器为 `b05849d917c09b252a216a5d53865d55106dcb4f`，评测基线为 `66c800650acddb89365037ee858e3b1bb292f62e`。不要以未提交工作区代替基线。合成器源码与构建脚本需从有权限的配套仓库或随包源码获取。

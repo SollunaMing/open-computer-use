@@ -58,7 +58,11 @@ func sendLabwcObservedKey(conn *net.UnixConn, pid int, token labwcObservationTok
 	copy(packet[4:20], token[:])
 	binary.LittleEndian.PutUint32(packet[20:24], stroke.sym)
 	binary.LittleEndian.PutUint32(packet[24:28], stroke.modifiers)
-	if n, err := conn.Write(packet[:]); err != nil || n != len(packet) {
+	return exchangeLabwcKeyboard(conn, packet[:], false)
+}
+
+func exchangeLabwcKeyboard(conn *net.UnixConn, packet []byte, text bool) error {
+	if n, err := conn.Write(packet); err != nil || n != len(packet) {
 		return uncertain("keyboard request could not be confirmed; observe before trying again")
 	}
 	var reply [2]byte
@@ -70,10 +74,16 @@ func sendLabwcObservedKey(conn *net.UnixConn, pid int, token labwcObservationTok
 	case 0:
 		return nil
 	case 1:
+		if text {
+			return refusal(codeNotSupported, "no eligible active text-input-v3 editor; no text sent")
+		}
 		return refusal(codeNotSupported, "key is not available in the current labwc keymap; no key sent")
 	case 2:
 		return refusal(codeStale, "window or observation changed; no key sent")
 	case 3:
+		if text {
+			return refusal(codeStateUnavailable, "seat or editor busy; no text sent")
+		}
 		return refusal(codeStateUnavailable, "seat not available; no key sent")
 	default:
 		return refusal(codeStateUnavailable, "target window does not hold keyboard focus; no key sent")

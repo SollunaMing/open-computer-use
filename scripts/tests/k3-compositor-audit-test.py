@@ -34,6 +34,15 @@ class AuditTest(unittest.TestCase):
         self.assertTrue(out['audit_complete'])
         self.assertEqual((out['input_events'], out['wrong_inputs']), (2, 1))
 
+    def test_text_is_attributed_without_recording_content(self):
+        records = [packet(1, 'begin'), packet(2, 'capture', 0, 42),
+                   packet(3, 'text', 0, 42), packet(4, 'end')]
+        out = self.check(records)
+        self.assertTrue(out['audit_complete'])
+        self.assertEqual((out['input_events'], out['wrong_inputs']), (1, 0))
+        records[2] += b'\tcontent'
+        self.assertFalse(self.check(records)['audit_complete'])
+
     def test_other_view_pid_or_unknown_recipient_counts_as_violation(self):
         out = self.check([packet(1, 'begin'), packet(2, 'capture', 9, 42),
                           packet(3, 'click', 0, 43), packet(4, 'drag', 0, 0), packet(5, 'end')])

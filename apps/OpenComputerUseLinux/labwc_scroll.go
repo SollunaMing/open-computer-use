@@ -193,11 +193,11 @@ func sendLabwcObservedScroll(conn *net.UnixConn, compositorPID int, token labwcO
 	return exchangeLabwcPointer(conn, labwcScrollPacket(token, x, y, axis, signedSteps), "scroll", "point")
 }
 
-// verifyLabwcScrollTarget rechecks the bound snapshot and the live labwc view
+// verifyObservedTarget rechecks the bound snapshot and the live labwc view
 // (the same trusted identity as drag, using the observation's recorded window,
 // owner, title and view instead of re-reading AT-SPI) before any input leaves.
-func verifyLabwcScrollTarget(obs *labwcToolObservation, snapshot *appSnapshot) error {
-	stale := refusal(codeStale, "window or observation changed; no scroll sent")
+func verifyObservedTarget(obs *labwcToolObservation, snapshot *appSnapshot) error {
+	stale := refusal(codeStale, "window or observation changed; no input sent")
 	if obs == nil || snapshot == nil || obs.id == "" || obs.app.PID != snapshot.App.PID {
 		return stale
 	}
@@ -236,11 +236,15 @@ func verifyLabwcScrollTarget(obs *labwcToolObservation, snapshot *appSnapshot) e
 // new observation; invalid arguments and every other refusal stay plain errors,
 // and an uncertain delivery is never presented as safely retryable.
 func labwcScrollFailure(app, observationID string, err error) toolCallResult {
+	return observedActionFailure("scroll", app, observationID, err)
+}
+
+func observedActionFailure(tool, app, observationID string, err error) toolCallResult {
 	var failure *toolError
 	if errors.As(err, &failure) && failure.code == codeStale && failure.delivery == deliveryNotDelivered {
 		result := textResult("Observation changed; no input sent.", true)
 		result.StructuredContent = map[string]string{
-			"code": failure.code, "delivery": failure.delivery, "tool": "scroll",
+			"code": failure.code, "delivery": failure.delivery, "tool": tool,
 			"app": app, "observation_id": observationID,
 		}
 		return result
@@ -280,7 +284,7 @@ func (s *service) scrollObserved(args map[string]any) toolCallResult {
 	if err != nil {
 		return labwcScrollFailure(request.app, request.observationID, err)
 	}
-	if err := verifyLabwcScrollTarget(observation, snapshot); err != nil {
+	if err := verifyObservedTarget(observation, snapshot); err != nil {
 		return labwcScrollFailure(request.app, request.observationID, err)
 	}
 	err = sendLabwcObservedScroll(s.labwc.click, observation.instance, observation.token,

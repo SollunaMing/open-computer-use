@@ -48,6 +48,17 @@ def refreshed(observation=NEW):
 
 
 class ClientTest(unittest.TestCase):
+    def test_text_commit_requires_fresh_id_and_preserves_unicode(self):
+        self.answers[-1] = reply('Targeted text queued; application effect unverified.')
+        self.assertEqual(self.client.step(lambda _: {'tool': 'commit_text', 'text': '中文 K3。'}), 'queued')
+        self.assertEqual(self.calls[-1], ('commit_text', {'app': '123', 'observation_id': NEW, 'text': '中文 K3。'}))
+
+    def test_text_commit_rejects_unprintable_or_oversized(self):
+        for text in ('', '\n', 'a\x00', '中' * 342, '\u202e', True):
+            self.answers = [state()]
+            with self.assertRaises(ValueError):
+                self.client.step(lambda _: {'tool': 'commit_text', 'text': text})
+
     def setUp(self):
         self.calls = []
         self.answers = [state(), refreshed(), reply("Targeted click queued; application effect unverified.")]

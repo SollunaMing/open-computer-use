@@ -18,7 +18,7 @@ class DeliveryUnknown(RuntimeError):
 
 def confirmed_stale_refusal(result, tool, app, observation_id):
     """Recognise a no-delivery response bound to this particular input request."""
-    return (tool in ('click', 'drag', 'press_key', 'scroll')
+    return (tool in ('click', 'drag', 'press_key', 'scroll', 'commit_text')
             and isinstance(app, str) and re.fullmatch(r'[1-9][0-9]*', app) is not None
             and isinstance(observation_id, str) and re.fullmatch(r'[0-9a-f]{32}', observation_id) is not None
             and isinstance(result, dict) and result.get('isError') is True
@@ -71,6 +71,12 @@ def _action(decision, width, height):
         raise ValueError("expected a single action object")
     args = decision.copy()
     tool = args.pop("tool", None)
+    if tool == 'commit_text':
+        text = args.get('text')
+        if (set(args) != {'text'} or not isinstance(text, str) or not text
+                or not text.isprintable() or '\ufffd' in text or len(text.encode()) > 1024):
+            raise ValueError('expected printable text up to 1024 UTF-8 bytes')
+        return tool, args
     if tool == "press_key":
         if set(args) != {"key"} or not isinstance(args["key"], str) or not args["key"].strip():
             raise ValueError("expected a key combination")
@@ -165,7 +171,7 @@ class ControlledWindow:
             status, _ = _content(result, 1)
         except NewDecisionRequired as error:
             raise DeliveryUnknown("input unconfirmed; stop this trial") from error
-        action = "key" if tool == "press_key" else tool
+        action = {'press_key': 'key', 'commit_text': 'text'}.get(tool, tool)
         if status != f"Targeted {action} queued; application effect unverified.":
             raise DeliveryUnknown("unexpected input acknowledgement; stop this trial")
         self._uncertain = False

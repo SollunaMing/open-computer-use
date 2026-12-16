@@ -373,6 +373,8 @@ func (s *service) callTool(name string, args map[string]any) toolCallResult {
 			return textResult(err.Error(), true)
 		}
 		return s.typeText(requiredString(args, "app"), requiredString(args, "text"), keyMethod)
+	case "commit_text":
+		return s.commitObservedText(args)
 	case "press_key":
 		keyMethod, err := parseKeyMethod(optionalString(args, "key_method"))
 		if err != nil {
@@ -1974,6 +1976,9 @@ func handleMCPRequest(request map[string]any, svc *service) map[string]any {
 		if svc.labwc != nil {
 			tools = append(tools, labwcReobserveTool())
 			if !actionReadBackEnabled() {
+				if svc.labwc.keyboard != nil && svc.labwc.capture != nil {
+					tools = append(tools, labwcTextTool())
+				}
 				tools = append(tools, labwcPinTool(), labwcPopupTool(), labwcDialogInspectionTool(), labwcExportInspectionTool(), labwcExportTargetTool(),
 					labwcRenameInspectionTool(), labwcRenameMenuInspectionTool(), labwcDocumentInspectionTool(), labwcBookmarkInspectionTool(), labwcBookmarkEditorInspectionTool())
 				if svc.labwc.capture != nil && svc.labwc.click != nil {
