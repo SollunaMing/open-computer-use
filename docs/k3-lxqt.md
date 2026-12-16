@@ -7,7 +7,7 @@
 先在包目录核验 `sha256sum -c SHA256SUMS`，再执行：
 
 ```sh
-sudo apt install ./k3-ocu-lxqt_1.1.6+k3.6_riscv64.deb
+sudo apt install ./k3-ocu-lxqt_1.1.6+k3.7~m3.9_riscv64.deb
 dpkg -V k3-ocu-lxqt
 ```
 
@@ -54,7 +54,7 @@ window.step(lambda png: {'tool': 'commit_text', 'text': '合成样例 K3'})
 
 ## 源码基线与 CI
 
-使用三个仓库的 `maint/k3-lxqt` 分支。构建包时 OCU 源码为 `d3939424e6053b5b66b9c707ca7228fd57621d6a`（后续 CI 和说明不改变包内容），合成器为 `b05849d917c09b252a216a5d53865d55106dcb4f`，评测基线为 `66c800650acddb89365037ee858e3b1bb292f62e`。不要以未提交工作区代替基线。合成器源码与构建脚本需从有权限的配套仓库或随包源码获取。
+M3 候选版使用两个 `feat/k3-m3` 分支。固定 OCU `b564e3cb2d21e9560a5db41e9b28c8af7977351c`、合成器 `6f7d84c0cdcadda87fef067429f4cfe71023e0ef`，可选历史复算使用 OSWorld-V2 `maint/k3-lxqt` 的 `2e8f9a534561851bae4c3458fd1fef83d95c3b66`。不要以未提交工作区代替基线。合成器源码与构建脚本需从有权限的配套仓库或随包源码获取。
 
 准备 Go ≥1.25、Python ≥3.11、dpkg-dev、binutils、Bash、Git 和配套合成器 `scripts/ci/k3-native-deps.txt` 中的开发依赖。原生构建需支持对应 ABI 的 riscv64 系统。交叉构建额外传绝对路径的 Meson cross file，工具链和 sysroot 须匹配板卡；不随包分发系统 SDK。输出目录请在三个仓库之外，放在磁盘。首次 Go 构建需下载 go.sum 所锁定模块或准备好缓存。
 
@@ -70,4 +70,4 @@ sh packaging/k3/build.sh ../computer-usable-labwc "$TMPDIR/out" # 交叉构建�
 
 GitHub Actions 模板为 `packaging/k3/k3-ci.yml`，启用时复制到 `.github/workflows/`。跨仓报告复算需要向 CI 脚本传入评测仓库路径。
 
-旧验收包单独固定历史二进制，不要替换为这里的新版。历史 30/30 不等于新版复跑 30 次。此版本验证的是实体屏登录和受控 MCP 冒烟，不包含独立显示器目视检查、实体键鼠、通用输入法或其他应用的全面回归。
+旧验收包单独固定历史二进制，不要替换为这里的新版。历史 30/30 不等于新版复跑 30 次。M3 为实体屏分项验证，见 [测试矩阵](histories/2026-12/20261216-1137-k3-m3.md)，不包含独立目视检查、实体键鼠或所有应用的全面回归。
