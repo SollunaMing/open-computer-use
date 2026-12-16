@@ -18,7 +18,7 @@ class DeliveryUnknown(RuntimeError):
 
 def confirmed_stale_refusal(result, tool, app, observation_id):
     """Recognise a no-delivery response bound to this particular input request."""
-    return (tool in ('click', 'drag', 'press_key', 'scroll', 'commit_text')
+    return (tool in ('click', 'drag', 'press_key', 'scroll', 'commit_text', 'place_window')
             and isinstance(app, str) and re.fullmatch(r'[1-9][0-9]*', app) is not None
             and isinstance(observation_id, str) and re.fullmatch(r'[0-9a-f]{32}', observation_id) is not None
             and isinstance(result, dict) and result.get('isError') is True
@@ -71,6 +71,12 @@ def _action(decision, width, height):
         raise ValueError("expected a single action object")
     args = decision.copy()
     tool = args.pop("tool", None)
+    if tool == 'place_window':
+        limits = {'x': (-32768, 32767), 'y': (-32768, 32767), 'width': (160, 8192), 'height': (120, 8192)}
+        if set(args) != set(limits) or any(type(args[k]) is not int or not low <= args[k] <= high
+                                          for k, (low, high) in limits.items()):
+            raise ValueError('invalid content bounds')
+        return tool, args
     if tool == 'commit_text':
         text = args.get('text')
         if (set(args) != {'text'} or not isinstance(text, str) or not text
@@ -171,7 +177,7 @@ class ControlledWindow:
             status, _ = _content(result, 1)
         except NewDecisionRequired as error:
             raise DeliveryUnknown("input unconfirmed; stop this trial") from error
-        action = {'press_key': 'key', 'commit_text': 'text'}.get(tool, tool)
+        action = {'press_key': 'key', 'commit_text': 'text', 'place_window': 'placement'}.get(tool, tool)
         if status != f"Targeted {action} queued; application effect unverified.":
             raise DeliveryUnknown("unexpected input acknowledgement; stop this trial")
         self._uncertain = False

@@ -4,8 +4,8 @@ set -eu
 umask 022
 src=$(realpath -e "$1")
 out=$(realpath -m "$2")
-version=${VERSION:-1.1.6+k3.7~m3.7}
-test "$(git -C "$src" rev-parse HEAD)" = e512eb8656913fd714f23d42977b1a79b040e2b8
+version=${VERSION:-1.1.6+k3.7~m3.8}
+test "$(git -C "$src" rev-parse HEAD)" = 01bd695c82b1f97b53f8705f3ff440d9a2ae4bad
 test -z "$(git -C "$src" status --porcelain)"
 dpkg --validate-version "$version"
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1797292800}
@@ -32,7 +32,7 @@ done
 install -m644 packaging/k3/session.py scripts/linux-labwc-session.py scripts/labwc_mcp_client.py "$lib/"
 install -m644 packaging/k3/k3-ocu.desktop "$root/usr/share/wayland-sessions/"
 install -m644 packaging/k3/smoke-client.py packaging/k3/scroll-client.py scripts/tests/linux-labwc-mcp-smoke.py "$doc/"
-install -m644 packaging/k3/text-client.py "$doc/"
+install -m644 packaging/k3/text-client.py packaging/k3/window-client.py "$doc/"
 install -m644 LICENSE "$doc/copyright"
 install -m644 "$src/LICENSE" "$doc/labwc-license"
 for mod in github.com/godbus/dbus/v5 github.com/jezek/xgb; do

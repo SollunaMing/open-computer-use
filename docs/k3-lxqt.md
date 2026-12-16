@@ -46,6 +46,8 @@ window.step(lambda png: {'tool': 'commit_text', 'text': '合成样例 K3'})
 
 中文试验使用随包的 `text-client.py` 作为唯一宿主，保留包中的 `scroll-client.py` 供其加载。需要 `gdbus`、fcitx5、LibreOffice GTK3、Chromium 和 Pillow。默认依次启动两个临时应用配置，结果日志应同时出现 `Chromium Wayland IME text committed`、`Calc GTK3 Wayland IME text verified by EXACT formula` 和 `text client completed`。该验证不保存试验工作簿。
 
+`place_window` 仅用于已聚焦的浮动窗口，`x,y` 为内容左上角在合成器布局中的逻辑坐标（不是截图内像素），`width,height` 为内容尺寸。边框须全部留在当前输出的可用区域内；不隐式激活其他窗口，不解除最大化或平铺。必须重新观察几何和图像才能确认客户端已接受新尺寸。`window-client.py` 是双 Chromium 合成验证宿主，需足够宽的显示区域（建议 1280×720 或以上），不要用于个人浏览器配置。
+
 ## 源码基线与 CI
 
 使用三个仓库的 `maint/k3-lxqt` 分支。构建包时 OCU 源码为 `d3939424e6053b5b66b9c707ca7228fd57621d6a`（后续 CI 和说明不改变包内容），合成器为 `b05849d917c09b252a216a5d53865d55106dcb4f`，评测基线为 `66c800650acddb89365037ee858e3b1bb292f62e`。不要以未提交工作区代替基线。合成器源码与构建脚本需从有权限的配套仓库或随包源码获取。
