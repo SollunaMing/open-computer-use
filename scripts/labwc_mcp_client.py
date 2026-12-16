@@ -18,7 +18,7 @@ class DeliveryUnknown(RuntimeError):
 
 def confirmed_stale_refusal(result, tool, app, observation_id):
     """Recognise a no-delivery response bound to this particular input request."""
-    return (tool in ('click', 'drag', 'press_key', 'scroll', 'commit_text', 'place_window')
+    return (tool in ('click', 'drag', 'press_key', 'scroll', 'commit_text', 'place_window', 'drag_between')
             and isinstance(app, str) and re.fullmatch(r'[1-9][0-9]*', app) is not None
             and isinstance(observation_id, str) and re.fullmatch(r'[0-9a-f]{32}', observation_id) is not None
             and isinstance(result, dict) and result.get('isError') is True
@@ -182,3 +182,45 @@ class ControlledWindow:
             raise DeliveryUnknown("unexpected input acknowledgement; stop this trial")
         self._uncertain = False
         return "queued"
+
+
+def drag_between(source: ControlledWindow, target: ControlledWindow, decide: Callable) -> str:
+    """Reobserve both trusted pins after inference; the destination has no standalone input authority."""
+    if (source._call is not target._call or source._pid == target._pid
+            or source._pin['compositor_pid'] != target._pin['compositor_pid']
+            or source._pin['view_id'] == target._pin['view_id']):
+        raise ValueError('expected distinct pinned processes in one controlled session')
+    src = source._capture()
+    dst = target._capture()
+    coords = source._timed(source.model_ms, decide, src[1], dst[1])
+    if (not isinstance(coords, tuple) or len(coords) != 4 or any(
+            type(v) is not int or not 0 <= v < bound for v, bound in zip(coords, src[2:] + dst[2:]))):
+        raise ValueError('drag endpoints outside their images')
+    deadline = monotonic_ns() + 2_000_000_000
+    fresh = target._capture()
+    if fresh[0] == dst[0] or fresh[1:] != dst[1:]:
+        raise NewDecisionRequired('destination changed')
+    status, _ = _content(target._request('prepare_drop', observation_id=fresh[0]), 1)
+    if status != 'Drop destination reserved; no input sent.':
+        raise NewDecisionRequired('destination unavailable')
+    current = source._capture()
+    if current[1:] != src[1:] or len({current[0], fresh[0], src[0], dst[0]}) != 4 or monotonic_ns() >= deadline:
+        raise NewDecisionRequired('source changed or destination expired')
+    source._uncertain = target._uncertain = True
+    try:
+        result = source._request('drag_between', observation_id=current[0], target_app=str(target._pid),
+                                 target_observation_id=fresh[0], from_x=coords[0], from_y=coords[1],
+                                 to_x=coords[2], to_y=coords[3])
+    except Exception as error:
+        raise DeliveryUnknown('drag delivery unconfirmed') from error
+    if confirmed_stale_refusal(result, 'drag_between', str(source._pid), current[0]):
+        source._uncertain = target._uncertain = False
+        raise NewDecisionRequired('stale pair; no input sent')
+    try:
+        status, _ = _content(result, 1)
+    except NewDecisionRequired as error:
+        raise DeliveryUnknown('drag not confirmed; stop') from error
+    if status != 'Targeted drag_between queued; application effect unverified.':
+        raise DeliveryUnknown('unexpected drag acknowledgement')
+    source._uncertain = target._uncertain = False
+    return 'queued'

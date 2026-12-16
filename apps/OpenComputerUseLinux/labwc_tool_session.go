@@ -25,6 +25,7 @@ type labwcToolSession struct {
 	capture, click *net.UnixConn
 	keyboard       *net.UnixConn
 	active         *labwcToolObservation
+	drop           *labwcToolObservation // destination only; never usable as ordinary input
 	popup          *labwcPopupObservation
 }
 

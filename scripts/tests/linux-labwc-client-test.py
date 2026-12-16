@@ -9,7 +9,7 @@ from unittest.mock import patch
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from labwc_mcp_client import ControlledWindow, DeliveryUnknown, NewDecisionRequired
+from labwc_mcp_client import ControlledWindow, DeliveryUnknown, NewDecisionRequired, drag_between
 
 
 OLD = "1" * 32
@@ -45,6 +45,46 @@ def state():
 
 def refreshed(observation=NEW):
     return reply(f"Unchanged window image; observation_id={observation} (one use within two seconds). No input sent.")
+
+
+class DropTest(unittest.TestCase):
+    def pair(self, outcome, change=0):
+        self.calls = []
+        def call(tool, **args):
+            self.calls.append((tool, args))
+            if tool == 'observe_window':
+                result = state()
+                msg = result['content'][0]
+                msg['text'] = msg['text'].replace('pid 123', 'pid ' + args['app']).replace(OLD, str(len(self.calls))*32)
+                if len(self.calls) == change:
+                    result['content'][1]['data'] = base64.b64encode(sized_png(2, 2)).decode()
+                return result
+            if tool == 'prepare_drop':
+                return reply('Drop destination reserved; no input sent.')
+            return outcome
+        return [ControlledWindow(call, i, compositor_pid=1, view_id=i) for i in (123, 456)]
+
+    def test_two_fresh_pins(self):
+        pair = self.pair(reply('Targeted drag_between queued; application effect unverified.'))
+        self.assertEqual(drag_between(*pair, lambda *_: (0,)*4), 'queued')
+        self.assertEqual([args['app'] for _, args in self.calls], ['123','456','456','456','123','123'])
+        self.assertEqual(self.calls[-1][1]['target_observation_id'], '3'*32)
+        self.assertEqual(self.calls[-1][1]['observation_id'], '5'*32)
+
+    def test_changed_endpoint_never_drags(self):
+        for index in (3, 5):
+            with self.assertRaises(NewDecisionRequired):
+                drag_between(*self.pair(None, index), lambda *_: (0,)*4)
+            self.assertNotIn('drag_between', [tool for tool, _ in self.calls])
+
+    def test_missing_ack_stops_both(self):
+        pair = self.pair(None)
+        with self.assertRaises(DeliveryUnknown):
+            drag_between(*pair, lambda *_: (0,)*4)
+        for client in pair:
+            with self.assertRaises(DeliveryUnknown):
+                client.observe()
+        self.assertEqual(len(self.calls), 6)
 
 
 class ClientTest(unittest.TestCase):
