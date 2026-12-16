@@ -43,8 +43,16 @@ class CopyEvidence(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.case = Fixture(Path(tmp.name))
-        self.src, self.dst = self.case.source, self.case.target
+        self.sources, self.targets = self.case.sources, self.case.targets
+        self.src, self.dst = self.sources[0], self.targets[0]
         self.case.verify(False)
+
+    def test_default_single_pair(self):
+        self.assertIsInstance(self.sources, tuple)
+        self.assertIsInstance(self.targets, tuple)
+        self.assertEqual(self.sources, (self.src,))
+        self.assertEqual(self.targets, (self.dst,))
+        self.assertEqual(self.src.name, self.dst.name)
 
     def test_independent_copy(self):
         self.dst.write_bytes(self.src.read_bytes())
@@ -88,6 +96,233 @@ class CopyEvidence(unittest.TestCase):
         self.dst.parent.rename(self.dst.parent.with_name('old'))
         self.dst.parent.mkdir()
         self.assertRaises(RuntimeError, self.case.verify, False)
+
+
+class MultiFileEvidence(unittest.TestCase):
+    def setUp(self):
+        self.case = self.fresh()
+        self.sources, self.targets = self.case.sources, self.case.targets
+        self.case.verify(False)
+
+    def fresh(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        case = Fixture(Path(tmp.name), count=3)
+        case.verify(False)
+        return case
+
+    def copy_all(self, case=None):
+        case = case or self.case
+        for src, dst in zip(case.sources, case.targets):
+            dst.write_bytes(src.read_bytes())
+
+    def test_three_file_shape_and_order(self):
+        self.assertIsInstance(self.sources, tuple)
+        self.assertIsInstance(self.targets, tuple)
+        self.assertEqual(len(self.sources), 3)
+        self.assertEqual(len(self.targets), 3)
+        self.assertTrue(all(isinstance(path, Path) for path in self.sources + self.targets))
+        self.assertEqual([path.name for path in self.sources], [path.name for path in self.targets])
+        self.assertEqual(len(set(self.sources)), 3)
+        self.assertEqual(len(set(self.targets)), 3)
+        self.assertEqual(len({path.parent for path in self.sources}), 1)
+        self.assertEqual(len({path.parent for path in self.targets}), 1)
+        self.assertNotEqual(self.sources[0].parent, self.targets[0].parent)
+        # Equal-length targets holding another file's bytes must be distinguishable.
+        self.assertEqual(len({path.read_bytes() for path in self.sources}), 3)
+        for path in self.targets:
+            self.assertFalse(path.exists())
+
+    def test_independent_three_file_copy(self):
+        self.copy_all()
+        self.case.verify(True)
+        self.assertRaises(RuntimeError, self.case.verify, False)
+        for src, dst in zip(self.sources, self.targets):
+            self.assertEqual(dst.read_bytes(), src.read_bytes())
+            self.assertFalse(os.path.samestat(src.stat(), dst.stat()))
+
+    def test_partial_copy_rejected(self):
+        for copied in (1, 2):
+            with self.subTest(copied=copied):
+                case = self.fresh()
+                for src, dst in zip(case.sources[:copied], case.targets[:copied]):
+                    dst.write_bytes(src.read_bytes())
+                self.assertRaises(RuntimeError, case.verify, True)
+                self.assertRaises(RuntimeError, case.verify, False)
+                for src, dst in zip(case.sources[copied:], case.targets[copied:]):
+                    dst.write_bytes(src.read_bytes())
+                case.verify(True)
+
+    def test_missing_any_target_rejected(self):
+        for index in range(3):
+            with self.subTest(index=index):
+                case = self.fresh()
+                self.copy_all(case)
+                case.targets[index].unlink()
+                self.assertRaises(RuntimeError, case.verify, True)
+                self.assertRaises(RuntimeError, case.verify, False)
+
+    def test_swapped_target_contents_rejected(self):
+        for first, second in ((0, 1), (0, 2), (1, 2)):
+            with self.subTest(swap=(first, second)):
+                case = self.fresh()
+                self.copy_all(case)
+                a, b = case.targets[first], case.targets[second]
+                first_bytes, second_bytes = a.read_bytes(), b.read_bytes()
+                self.assertNotEqual(first_bytes, second_bytes)
+                a.write_bytes(second_bytes)
+                b.write_bytes(first_bytes)
+                self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_rotated_target_contents_rejected(self):
+        case = self.fresh()
+        self.copy_all(case)
+        contents = [target.read_bytes() for target in case.targets]
+        self.assertEqual(len(set(contents)), 3)
+        for index, target in enumerate(case.targets):
+            target.write_bytes(contents[(index + 1) % 3])
+        self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_swapped_sources_rejected(self):
+        case = self.fresh()
+        self.copy_all(case)
+        first, second = case.sources[0], case.sources[1]
+        staged = case.sources[0].with_name('.swap')
+        first.rename(staged)
+        second.rename(first)
+        staged.rename(second)
+        for copied in (False, True):
+            self.assertRaises(RuntimeError, case.verify, copied)
+
+    def test_moved_sources_rejected(self):
+        case = self.fresh()
+        for src, dst in zip(case.sources, case.targets):
+            src.rename(dst)
+        for copied in (False, True):
+            self.assertRaises(RuntimeError, case.verify, copied)
+        for index in range(3):
+            with self.subTest(index=index):
+                case = self.fresh()
+                self.copy_all(case)
+                case.targets[index].unlink()
+                case.sources[index].rename(case.targets[index])
+                self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_hard_linked_targets_rejected(self):
+        for index in range(3):
+            with self.subTest(index=index):
+                case = self.fresh()
+                self.copy_all(case)
+                target = case.targets[index]
+                target.unlink()
+                target.hardlink_to(case.sources[index])
+                self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_cross_hard_linked_target_rejected(self):
+        case = self.fresh()
+        self.copy_all(case)
+        target = case.targets[0]
+        target.unlink()
+        target.hardlink_to(case.sources[1])
+        self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_hard_linked_targets_to_each_other_rejected(self):
+        case = self.fresh()
+        self.copy_all(case)
+        case.targets[1].unlink()
+        case.targets[1].hardlink_to(case.targets[0])
+        self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_symlinked_targets_rejected(self):
+        for index in range(3):
+            with self.subTest(index=index):
+                case = self.fresh()
+                self.copy_all(case)
+                target = case.targets[index]
+                target.unlink()
+                target.symlink_to(case.sources[index])
+                self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_cross_symlinked_target_rejected(self):
+        case = self.fresh()
+        self.copy_all(case)
+        target = case.targets[0]
+        target.unlink()
+        target.symlink_to(case.sources[1])
+        self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_wrong_target_content_rejected(self):
+        for index in range(3):
+            with self.subTest(index=index):
+                case = self.fresh()
+                self.copy_all(case)
+                target = case.targets[index]
+                target.write_bytes(bytes(len(target.read_bytes())))
+                self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_truncated_target_rejected(self):
+        case = self.fresh()
+        self.copy_all(case)
+        target = case.targets[1]
+        target.write_bytes(target.read_bytes()[:-1])
+        self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_non_regular_target_rejected(self):
+        for kind in ('fifo', 'directory'):
+            with self.subTest(kind=kind):
+                case = self.fresh()
+                self.copy_all(case)
+                target = case.targets[1]
+                target.unlink()
+                if kind == 'fifo':
+                    os.mkfifo(target)
+                else:
+                    target.mkdir()
+                self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_moved_target_rejected(self):
+        case = self.fresh()
+        self.copy_all(case)
+        case.targets[1].rename(case.targets[1].parent / '.moved')
+        self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_extra_items_rejected(self):
+        extras = {
+            'hidden-file-outbox': lambda case: (case.targets[0].parent / '.extra').touch(),
+            'file-outbox': lambda case: (case.targets[0].parent / 'K3-extra').write_bytes(case.sources[0].read_bytes()),
+            'directory-outbox': lambda case: (case.targets[0].parent / 'K3-extra-dir').mkdir(),
+            'hidden-file-inbox': lambda case: (case.sources[0].parent / '.extra').touch(),
+            'file-inbox': lambda case: (case.sources[0].parent / 'K3-extra').write_bytes(case.sources[0].read_bytes()),
+            'directory-inbox': lambda case: (case.sources[0].parent / 'K3-extra-dir').mkdir(),
+        }
+        for name, add_extra in extras.items():
+            with self.subTest(extra=name):
+                case = self.fresh()
+                self.copy_all(case)
+                add_extra(case)
+                self.assertRaises(RuntimeError, case.verify, True)
+                self.assertRaises(RuntimeError, case.verify, False)
+
+    def test_extra_item_before_copy_rejected(self):
+        for where in ('inbox', 'outbox'):
+            with self.subTest(where=where):
+                case = self.fresh()
+                directory = case.sources[0].parent if where == 'inbox' else case.targets[0].parent
+                (directory / '.extra').touch()
+                self.assertRaises(RuntimeError, case.verify, False)
+                self.copy_all(case)
+                self.assertRaises(RuntimeError, case.verify, True)
+
+    def test_replaced_directory_rejected(self):
+        for which in ('inbox', 'outbox'):
+            with self.subTest(which=which):
+                case = self.fresh()
+                self.copy_all(case)
+                directory = case.sources[0].parent if which == 'inbox' else case.targets[0].parent
+                directory.rename(directory.with_name('old'))
+                directory.mkdir()
+                self.assertRaises(RuntimeError, case.verify, True)
+                self.assertRaises(RuntimeError, case.verify, False)
 
 
 if __name__ == '__main__':

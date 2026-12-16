@@ -7,7 +7,7 @@
 先在包目录核验 `sha256sum -c SHA256SUMS`，再执行：
 
 ```sh
-sudo apt install ./k3-ocu-lxqt_1.1.6+k3.7~m3.21_riscv64.deb
+sudo apt install ./k3-ocu-lxqt_1.1.6+k3.7~m3.23_riscv64.deb
 dpkg -V k3-ocu-lxqt
 ```
 
@@ -52,7 +52,13 @@ window.step(lambda png: {'tool': 'commit_text', 'text': '合成样例 K3'})
 
 用随包 `drop-client.py` 作为私有宿主，保留同目录其他三个宿主供加载。此例用双 Chromium 窗口验证 `text/plain` 随机值复制，成功标记 `PASS: drop client completed`。不代表支持文件移动、同进程多窗或所有数据格式。
 
-## 文件复制候选版 m3.21
+## 单文件与三文件复制 m3.23
+
+OCU `feat/k3-multi-drop`，配套合成器仍为下述 m3.21 版本。安装与隔离条件不变。将上文安装命令的 `smoke-client.py` 改为 `file-client.py`，保留包内其余脚本。需可容纳两个浮动窗口及其装饰的工作区；目标内容框依次为 (590,120,600,420)、(590,64,600,310)，第二次避开上一次指针落点。窗口无法按要求放置即停止。每次登录依次执行两批，均为独立应用进程、临时配置、空目录、随机数据和 2.1 秒决策等待。首批单个中文文本；次批用一次原生拖放传送三项，含两个等长随机文本和一个含 NUL 的二进制文件，名称覆盖空格、中文、#、% 和 +。源端按 URI 分别编码，libfm 列表以 CRLF 分隔。
+
+须在 `result.log` 看到所有副本校验和 `PASS: both batches completed`。`incoming` 和 `outgoing` 是目录项数，不单独作为验收结论。样例退出后临时数据自动清理。仅覆盖该双批次、私有总线和已审核菜单，不代表任意数量、目录树、重名冲突、跨设备或其他桌面主题。任一异常终止，不重放。
+
+## 文件复制基线 m3.21
 
 双仓 `feat/k3-file-drop`，固定合成器 `6b51cfbad474435ec91f461d4ca41c31d798d1fa`。仅在授权独占的隔离会话使用。需 GTK3、Python GI、PCManFM-Qt 2.3、dbus-daemon 和 gdbus。按原宿主方式，将 `/usr/share/doc/k3-ocu-lxqt/file-client.py` 复制到隔离用户私有配置目录作为宿主，确保没有旧 result.log 和 events.log；不要在普通桌面运行。用 `python3 -IB packaging/k3/test_file_drop.py` 可无显示离线验证拒绝条件。
 

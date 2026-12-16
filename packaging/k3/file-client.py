@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Single synthetic URI transfer. Only the destination application creates the copy."""
+"""Synthetic URI batches. Only the destination application creates copies."""
 import contextlib
 import os
 from pathlib import Path
@@ -13,39 +13,47 @@ import tempfile
 import time
 
 
+NAMES = ('K3 sample 中文.txt', 'K3 #2 50%.bin', '第三份 + data.txt')
+
+
 class Fixture:
-    def __init__(self, root):
+    def __init__(self, root, count=1):
+        if type(count) is not int or count not in (1, len(NAMES)):
+            raise ValueError('unsupported batch size')
         inbox = root / 'K3-Inbox'
         outbox = root / ('K3-Outbox-' + secrets.token_hex(4))
         inbox.mkdir(mode=0o700)
         outbox.mkdir(mode=0o700)
         self.dirs = {p: p.lstat() for p in (inbox, outbox)}
-        self.source = inbox / 'K3 sample 中文.txt'
-        self.target = outbox / self.source.name
-        self.expected = ('K3 synthetic copy ' + secrets.token_hex(64) + '\n').encode()
-        with self.source.open('xb') as stream:
-            stream.write(self.expected)
-        self.original = self.source.lstat()
+        self.sources = tuple(inbox / name for name in NAMES[:count])
+        self.targets = tuple(outbox / name for name in NAMES[:count])
+        self.source, self.target = self.sources[0], self.targets[0]
+        self.files = {}
+        for index, path in enumerate(self.sources):
+            data = (b'\x00\xff' + secrets.token_bytes(8192) if index == 1 else
+                    ('K3 synthetic copy ' + secrets.token_hex(64) + '\n').encode())
+            with path.open('xb') as stream:
+                stream.write(data)
+            self.files[path.name] = path.lstat(), data
 
     def verify(self, copied):
-        for path in (self.source, self.target):
-            directory = path.parent
-            required = copied or path == self.source
+        for paths in (self.sources, self.targets):
+            directory = paths[0].parent
             if (not os.path.samestat(self.dirs[directory], directory.lstat()) or
-                    set(directory.iterdir()) != ({path} if required else set())):
+                    set(directory.iterdir()) != (set(paths) if copied or paths is self.sources else set())):
                 raise RuntimeError('unexpected directory identity or contents')
-            if not required:
-                continue
+        for path in self.sources + (self.targets if copied else ()):
+            original, expected = self.files[path.name]
             info = path.lstat()
-            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != len(self.expected)
-                    or os.path.samestat(self.original, info) != (path == self.source)):
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != len(expected)
+                    or os.path.samestat(original, info) != (path in self.sources)):
                 raise RuntimeError('file is not the original or an independent copy')
             with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as f:
-                if not os.path.samestat(info, os.fstat(f.fileno())) or f.read(len(self.expected)+1) != self.expected:
+                if not os.path.samestat(info, os.fstat(f.fileno())) or f.read(len(expected)+1) != expected:
                     raise RuntimeError('file identity or bytes changed')
 
 
-def offer_file():
+def offer_file(count):
     import gi
     gi.require_version('Gtk', '3.0')
     gi.require_version('Gdk', '3.0')
@@ -53,7 +61,7 @@ def offer_file():
     win = Gtk.Window(title='K3 URI source')
     win.set_default_size(520, 400)
     area = Gtk.EventBox()
-    area.add(Gtk.Label(label='K3 synthetic file · COPY'))
+    area.add(Gtk.Label(label=f'K3 synthetic batch · {count} · COPY'))
     area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
                     Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK)
     targets = Gtk.TargetList.new([Gtk.TargetEntry.new('libfm/files', 0, 1),
@@ -86,13 +94,20 @@ def offer_file():
     area.connect('motion-notify-event', motion)
     area.connect('button-release-event', release)
     area.connect('drag-begin', lambda *_: print('source drag begin', flush=True))
-    uri = Path('K3-Inbox/K3 sample 中文.txt').resolve(strict=True).as_uri()
+    root = Path.cwd()
+    inbox = root / 'K3-Inbox'
+    paths = [inbox / name for name in NAMES[:count]]
+    if (root.parent != Path('/var/tmp') or not root.name.startswith('k3-file-')
+            or inbox.resolve(strict=True) != inbox or set(inbox.iterdir()) != set(paths)
+            or any(not stat.S_ISREG(p.lstat().st_mode) for p in paths)):
+        raise RuntimeError('invalid synthetic batch')
+    uris = [p.as_uri() for p in paths]
     def provide(widget, context, data, info, when):
         if info == 1:
-            data.set(data.get_target(), 8, (uri + '\r\n').encode('ascii'))
+            data.set(data.get_target(), 8, ''.join(uri + '\r\n' for uri in uris).encode('ascii'))
             print('libfm URI provided', flush=True)
             return
-        print('URI provided' if data.set_uris([uri]) else 'URI refused', flush=True)
+        print('URI provided' if data.set_uris(uris) else 'URI refused', flush=True)
 
     area.connect('drag-data-get', provide)
     area.connect('drag-end', lambda *_: print('source drag end', flush=True))
@@ -129,6 +144,16 @@ def confirm_copy(target, case):
 
 
 def main(api):
+    api['start']({'observe_window', 'reobserve_window', 'place_window', 'prepare_drop', 'drag_between',
+                  'observe_window_popup_for_click', 'click_window_popup'})
+    with Path(__file__).with_name('events.log').open('x') as events:
+        for count in (1, 3):
+            print('BEGIN: files', count, flush=True)
+            run_batch(api, count, events)
+    print('PASS: both batches completed', flush=True)
+
+
+def run_batch(api, count, events):
     from labwc_mcp_client import drag_between
 
     class NativeWindow(api['Window']):
@@ -137,11 +162,9 @@ def main(api):
                                          stdout=output, stderr=subprocess.DEVNULL)
             self.bind(stack, title)
 
-    api['start']({'observe_window', 'reobserve_window', 'place_window', 'prepare_drop', 'drag_between',
-                  'observe_window_popup_for_click', 'click_window_popup'})
     with tempfile.TemporaryDirectory(dir='/var/tmp', prefix='k3-file-') as tmp:
         root = Path(tmp)
-        case = Fixture(root)
+        case = Fixture(root, count)
         env = api['api']['private_env'](root)
         env.update(LC_ALL='C.UTF-8', LANGUAGE='en', QT_QPA_PLATFORM='wayland', QT_LINUX_ACCESSIBILITY_ALWAYS_ON='1', GDK_BACKEND='wayland',
                    QT_WAYLAND_DISABLE_WINDOWDECORATION='1', GIO_USE_VFS='local', GSETTINGS_BACKEND='memory')
@@ -163,9 +186,14 @@ def main(api):
             if not env['DBUS_SESSION_BUS_ADDRESS'].startswith('unix:'):
                 raise RuntimeError('private bus unavailable')
             target = NativeWindow(stack, case.target.parent.name, ['/usr/bin/pcmanfm-qt', str(case.target.parent)], env, root)
-            target.place(590, 120, 600, 420)
-            events = stack.enter_context(Path(__file__).with_name('events.log').open('x'))
-            source = NativeWindow(stack, 'K3 URI source', ['/usr/bin/python3','-I',str(Path(__file__).absolute()),'--offer'], env, root, events)
+            # Keep the previous menu's pointer location out of the next target.
+            # Otherwise pointer leave may redraw it before native drag enter.
+            if count == 1:
+                target.place(590, 120, 600, 420)
+            else:
+                target.place(590, 64, 600, 310)
+            source = NativeWindow(stack, 'K3 URI source', ['/usr/bin/python3','-I',str(Path(__file__).absolute()),
+                                                         '--offer', str(count)], env, root, events)
             source.place(64, 120, 480, 360)
 
             def decide(src, dst):
@@ -175,7 +203,7 @@ def main(api):
                     view = win.current()
                     if view['content'] != win.box or view['activated'] != (win is source):
                         raise RuntimeError('focus or geometry changed')
-                return 240, 180, 435, 270
+                return 240, 180, 435, 270 if count == 1 else 210
 
             if drag_between(source.client, target.client, decide, focus_destination=True) != 'queued':
                 raise RuntimeError('unconfirmed drag')
@@ -184,10 +212,11 @@ def main(api):
             source.current()
             if not target.current()['activated']:
                 raise RuntimeError('recipient focus not confirmed')
-            if not case.target.exists():
+            if not any(p.exists() for p in case.targets):
                 confirm_copy(target, case)
             end = time.monotonic() + 10
-            while not case.target.exists() and case.source.exists() and time.monotonic() < end:
+            while (not all(p.exists() for p in case.targets) and all(p.exists() for p in case.sources)
+                   and time.monotonic() < end):
                 time.sleep(.1)
             time.sleep(.4)
             print('Post-drop: source=%d target=%d incoming=%d outgoing=%d' % (
@@ -196,13 +225,15 @@ def main(api):
             target.current()
             case.verify(True)
         case.verify(True)
-        print('PASS: independent exact file copy, source intact, no extra output', flush=True)
+        print('PASS: independent exact copies, sources intact, no extra output; files', count, flush=True)
 
 
 if __name__ == '__main__':
     signal.alarm(85)
-    if sys.argv[1:] == ['--offer']:
-        offer_file()
+    if sys.argv[1:] in (['--offer', '1'], ['--offer', '3']):
+        offer_file(int(sys.argv[2]))
+    elif sys.argv[1:]:
+        raise SystemExit(2)
     else:
         api = runpy.run_path('/usr/share/doc/k3-ocu-lxqt/window-client.py')
         with Path(__file__).with_name('result.log').open('x') as log, contextlib.redirect_stdout(log):

@@ -4,7 +4,7 @@ set -eu
 umask 022
 src=$(realpath -e "$1")
 out=$(realpath -m "$2")
-version=${VERSION:-1.1.6+k3.7~m3.21}
+version=${VERSION:-1.1.6+k3.7~m3.23}
 test "$(git -C "$src" rev-parse HEAD)" = 6b51cfbad474435ec91f461d4ca41c31d798d1fa
 test -z "$(git -C "$src" status --porcelain)"
 dpkg --validate-version "$version"
