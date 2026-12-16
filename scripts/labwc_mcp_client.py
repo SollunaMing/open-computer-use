@@ -18,7 +18,7 @@ class DeliveryUnknown(RuntimeError):
 
 def confirmed_stale_refusal(result, tool, app, observation_id):
     """Recognise a no-delivery response bound to this particular input request."""
-    return (tool in ('click', 'drag', 'press_key')
+    return (tool in ('click', 'drag', 'press_key', 'scroll')
             and isinstance(app, str) and re.fullmatch(r'[1-9][0-9]*', app) is not None
             and isinstance(observation_id, str) and re.fullmatch(r'[0-9a-f]{32}', observation_id) is not None
             and isinstance(result, dict) and result.get('isError') is True
@@ -74,6 +74,17 @@ def _action(decision, width, height):
     if tool == "press_key":
         if set(args) != {"key"} or not isinstance(args["key"], str) or not args["key"].strip():
             raise ValueError("expected a key combination")
+        return tool, args
+    if tool == "scroll":
+        if set(args) != {"x", "y", "direction", "steps"}:
+            raise ValueError("unexpected scroll arguments")
+        for name, limit in (("x", width), ("y", height)):
+            if type(args[name]) is not int or not 0 <= args[name] < limit:
+                raise ValueError("pixel outside screenshot")
+        if args["direction"] not in ("up", "down", "left", "right"):
+            raise ValueError("invalid scroll direction")
+        if type(args["steps"]) is not int or not 1 <= args["steps"] <= 8:
+            raise ValueError("invalid scroll steps")
         return tool, args
     if tool not in ("click", "drag"):
         raise ValueError("unsupported visual action")

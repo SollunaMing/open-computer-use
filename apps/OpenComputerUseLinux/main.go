@@ -343,6 +343,12 @@ func (s *service) callTool(name string, args map[string]any) toolCallResult {
 			requiredString(args, "action"),
 		)
 	case "scroll":
+		if s.labwc != nil {
+			return s.scrollObserved(args)
+		}
+		if _, bound := args["observation_id"]; bound {
+			return textResult("Observed scroll requires controlled labwc; no input sent.", true)
+		}
 		return s.scroll(
 			requiredString(args, "app"),
 			requiredString(args, "direction"),
@@ -1974,8 +1980,10 @@ func handleMCPRequest(request map[string]any, svc *service) map[string]any {
 					tools = append(tools, labwcPopupInputTools()...)
 				}
 			}
-			for _, tool := range tools {
+			for i, tool := range tools {
 				switch tool.Name {
+				case "scroll":
+					tools[i] = labwcScrollTool()
 				case "click":
 					tool.InputSchema["properties"].(map[string]any)["observation_id"] = stringProperty(
 						"Required for coordinate clicks in this controlled session. Copy it from the specific screenshot used to choose x/y.")

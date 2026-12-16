@@ -2,6 +2,7 @@
 
 import base64
 from pathlib import Path
+from struct import pack
 import sys
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,16 @@ OLD = "1" * 32
 NEW = "2" * 32
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 CLICK = {"tool": "click", "x": 0, "y": 0}
+SCROLL = {"tool": "scroll", "x": 0, "y": 0, "direction": "down", "steps": 3}
+SCROLL_ACK = "Targeted scroll queued; application effect unverified."
+
+
+def sized_png(width, height):
+    def chunk(kind, data):
+        return pack(">I", len(data)) + kind + data + pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(width * height))) + chunk(b"IEND", b""))
 
 
 def reply(text):
@@ -59,6 +70,11 @@ class ClientTest(unittest.TestCase):
         self.clock += 4_200_000_000
         return CLICK.copy()
 
+    def slow_scroll(self, png):
+        self.assertEqual(png, base64.b64decode(PNG))
+        self.clock += 4_200_000_000
+        return SCROLL.copy()
+
     def test_readback_only_returns_the_pinned_image(self):
         self.assertEqual(self.client.observe(), base64.b64decode(PNG))
         self.assertEqual([c[0] for c in self.calls], ["observe_window"])
@@ -79,6 +95,88 @@ class ClientTest(unittest.TestCase):
         self.answers[2] = reply("Targeted key queued; application effect unverified.")
         self.client.step(lambda _: {"tool": "press_key", "key": "Ctrl+a"})
         self.assertEqual(self.calls[-1], ("press_key", {"app": "123", "key": "Ctrl+a", "observation_id": NEW}))
+
+    def test_scroll_uses_new_id_and_exact_arguments(self):
+        self.answers = [state(), refreshed(), reply(SCROLL_ACK)]
+        self.assertEqual(self.client.step(self.slow_scroll), "queued")
+        self.assertEqual(self.calls, [
+            ("observe_window", {"app": "123", "compositor_pid": "456", "view_id": "9007199254740993"}),
+            ("reobserve_window", {"app": "123", "observation_id": OLD}),
+            ("scroll", {"app": "123", "x": 0, "y": 0, "direction": "down", "steps": 3,
+                        "observation_id": NEW}),
+        ])
+        self.assertEqual(self.client.model_ms, [4200])
+        self.assertEqual(self.client.operation_ms, [11, 11, 11])
+
+    def test_scroll_accepts_every_direction_and_boundary_step(self):
+        for direction in ("up", "down", "left", "right"):
+            for steps in (1, 8):
+                with self.subTest(direction=direction, steps=steps):
+                    self.calls.clear()
+                    decision = {"tool": "scroll", "x": 0, "y": 0, "direction": direction, "steps": steps}
+                    self.answers = [state(), refreshed(), reply(SCROLL_ACK)]
+                    client = ControlledWindow(self.call, 123, compositor_pid=456, view_id=7)
+                    self.assertEqual(client.step(lambda _: decision), "queued")
+                    self.assertEqual(self.calls, [
+                        ("observe_window", {"app": "123", "compositor_pid": "456", "view_id": "7"}),
+                        ("reobserve_window", {"app": "123", "observation_id": OLD}),
+                        ("scroll", {"app": "123", "x": 0, "y": 0, "direction": direction,
+                                    "steps": steps, "observation_id": NEW}),
+                    ])
+
+    def test_scroll_coordinates_stay_inside_the_reported_image(self):
+        png = sized_png(320, 200)
+
+        def large_state():
+            result = state()
+            result["content"][1]["data"] = base64.b64encode(png).decode()
+            return result
+
+        for x, y in ((319, 199), (0, 0)):
+            with self.subTest(x=x, y=y):
+                self.calls.clear()
+                self.answers = [large_state(), refreshed(), reply(SCROLL_ACK)]
+                client = ControlledWindow(self.call, 123, compositor_pid=456, view_id=7)
+                decision = {"tool": "scroll", "x": x, "y": y, "direction": "up", "steps": 1}
+                self.assertEqual(client.step(lambda _: decision), "queued")
+                self.assertEqual(self.calls[-1], (
+                    "scroll", {"app": "123", "x": x, "y": y, "direction": "up", "steps": 1,
+                               "observation_id": NEW}))
+        for x, y in ((320, 199), (319, 200), (-1, 0), (0, -1)):
+            with self.subTest(x=x, y=y):
+                self.calls.clear()
+                self.answers = [large_state()]
+                with self.assertRaises(ValueError):
+                    self.client.step(lambda _: {"tool": "scroll", "x": x, "y": y,
+                                                "direction": "up", "steps": 1})
+                self.assertEqual([c[0] for c in self.calls], ["observe_window"])
+
+    def test_reject_invalid_or_overriding_scroll_decisions(self):
+        bad = (
+            {**SCROLL, "app": "other"}, {**SCROLL, "observation_id": OLD},
+            {**SCROLL, "x": 1}, {**SCROLL, "x": -1}, {**SCROLL, "x": True},
+            {**SCROLL, "x": 0.0}, {**SCROLL, "x": "0"},
+            {**SCROLL, "y": 1}, {**SCROLL, "y": -1}, {**SCROLL, "y": True},
+            {**SCROLL, "direction": "UP"}, {**SCROLL, "direction": "sideways"},
+            {**SCROLL, "direction": ""}, {**SCROLL, "direction": None},
+            {**SCROLL, "steps": 0}, {**SCROLL, "steps": 9}, {**SCROLL, "steps": -1},
+            {**SCROLL, "steps": True}, {**SCROLL, "steps": 1.0}, {**SCROLL, "steps": "1"},
+            {**SCROLL, "steps": None},
+            {"tool": "scroll", "x": 0, "y": 0, "direction": "down"},
+            {"tool": "scroll", "x": 0, "y": 0, "direction": "down", "steps": 1, "pages": 1},
+            {"tool": "scroll", "x": 0, "y": 0, "direction": "down", "steps": 1, "element_index": "1"},
+            {"tool": "scroll", "x": 0, "y": 0, "direction": "down", "steps": 1, "to_x": 1},
+            {"tool": "scroll", "y": 0, "direction": "down", "steps": 1},
+            {"tool": "scroll", "x": 0, "direction": "down", "steps": 1},
+            {"tool": "scroll", "x": 0, "y": 0, "steps": 1},
+        )
+        for decision in bad:
+            with self.subTest(decision=decision):
+                self.answers = [state()]
+                self.calls.clear()
+                with self.assertRaises(ValueError):
+                    self.client.step(lambda _: decision)
+                self.assertEqual([c[0] for c in self.calls], ["observe_window"])
 
     def test_chinese_model_label_uses_new_observation_for_first_key(self):
         from types import SimpleNamespace
@@ -203,6 +301,29 @@ class ClientTest(unittest.TestCase):
         self.assertEqual([c[0] for c in self.calls], ["observe_window", "reobserve_window", "click"] * 2)
         self.assertEqual(self.client.model_ms, [4200, 4200])
 
+    def test_scroll_stale_refusal_requires_new_decision_without_replay(self):
+        stale = self.stale_refusal(tool="scroll")
+        self.answers = [state(), refreshed(), stale, state(), refreshed(), reply(SCROLL_ACK)]
+        with self.assertRaises(NewDecisionRequired):
+            self.client.step(self.slow_scroll)
+        self.assertEqual([c[0] for c in self.calls], ["observe_window", "reobserve_window", "scroll"])
+        self.assertEqual(self.client.step(self.slow_scroll), "queued")
+        self.assertEqual([c[0] for c in self.calls], ["observe_window", "reobserve_window", "scroll"] * 2)
+        self.assertEqual(self.client.model_ms, [4200, 4200])
+
+    def test_scroll_unrelated_stale_refusal_stops_trial(self):
+        self.answers = [state(), refreshed(), self.stale_refusal()]
+        client = ControlledWindow(self.call, 123, compositor_pid=456, view_id=7)
+        with self.assertRaises(DeliveryUnknown):
+            client.step(self.slow_scroll)
+        self.assertEqual([c[0] for c in self.calls], ["observe_window", "reobserve_window", "scroll"])
+        with self.assertRaises(DeliveryUnknown):
+            client.step(self.slow_scroll)
+        with self.assertRaises(DeliveryUnknown):
+            client.observe()
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(client.operation_ms), 3)
+
     @staticmethod
     def stale_refusal(**overrides):
         fields = dict(code="STALE", delivery="not_delivered", tool="click", app="123", observation_id=NEW)
@@ -227,6 +348,32 @@ class ClientTest(unittest.TestCase):
                     client.step(self.slow_model)
                 with self.assertRaises(DeliveryUnknown):
                     client.step(self.slow_model)
+                with self.assertRaises(DeliveryUnknown):
+                    client.observe()
+                self.assertEqual(len(self.calls), 3)
+                self.assertEqual(len(client.operation_ms), 3)
+
+    def test_scroll_wrong_or_lost_ack_ends_client_without_retry(self):
+        for ack in (TimeoutError(), {"isError": True}, reply("ok"),
+                    reply("Targeted click queued; application effect unverified."),
+                    reply("Targeted drag queued; application effect unverified."),
+                    reply("Targeted key queued; application effect unverified."),
+                    reply("Targeted scroll queued; application effect unverified"),
+                    reply("Targeted scroll queued; application effect unverified. "),
+                    reply("Targeted scroll queued; application effect unverified.\n"),
+                    self.stale_refusal(tool="click"),
+                    self.stale_refusal(tool="scroll", delivery="uncertain"),
+                    self.stale_refusal(tool="scroll", observation_id=OLD),
+                    self.stale_refusal(tool="scroll", app="456"),
+                    {**self.stale_refusal(tool="scroll"), "isError": False}):
+            with self.subTest(ack=ack):
+                self.calls.clear()
+                self.answers = [state(), refreshed(), ack]
+                client = ControlledWindow(self.call, 123, compositor_pid=456, view_id=7)
+                with self.assertRaises(DeliveryUnknown):
+                    client.step(self.slow_scroll)
+                with self.assertRaises(DeliveryUnknown):
+                    client.step(self.slow_scroll)
                 with self.assertRaises(DeliveryUnknown):
                     client.observe()
                 self.assertEqual(len(self.calls), 3)

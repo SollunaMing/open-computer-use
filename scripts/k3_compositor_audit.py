@@ -6,7 +6,7 @@ import struct
 import time
 
 
-EVENTS = {'begin', 'end', 'capture', 'click', 'drag', 'key'}
+EVENTS = {'begin', 'end', 'capture', 'click', 'drag', 'scroll', 'key'}
 FIELD = re.compile(rb'K3AUDIT1\t([1-9][0-9]{0,19})\t([1-9][0-9]{0,9})\t([a-z]+)\t(0|[1-9][0-9]{0,19})\t(0|[1-9][0-9]{0,9})')
 
 

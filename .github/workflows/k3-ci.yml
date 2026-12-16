@@ -1,7 +1,7 @@
 name: K3 Linux regression
 on:
   push:
-    branches: [maint/k3-lxqt]
+    branches: [maint/k3-lxqt, feat/k3-m3]
   pull_request:
   workflow_dispatch:
 permissions:
