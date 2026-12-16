@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import runpy
+import shutil
 import tempfile
 import unittest
 
@@ -9,6 +10,7 @@ from unittest.mock import Mock, patch
 
 host = runpy.run_path(str(Path(__file__).with_name('file-client.py')))
 Fixture = host['Fixture']
+TreeFixture = host['TreeFixture']
 
 
 class PopupConfirmation(unittest.TestCase):
@@ -323,6 +325,74 @@ class MultiFileEvidence(unittest.TestCase):
                 directory.mkdir()
                 self.assertRaises(RuntimeError, case.verify, True)
                 self.assertRaises(RuntimeError, case.verify, False)
+
+
+class TreeEvidence(unittest.TestCase):
+    def fresh(self, copied=False):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        case = TreeFixture(Path(tmp.name))
+        if copied:
+            shutil.copytree(case.source, case.target)
+        return case
+
+    def test_source_and_complete_copy(self):
+        case = self.fresh()
+        case.verify(False)
+        self.assertRaises((RuntimeError, OSError), case.verify, True)
+        self.assertEqual(set(os.listdir(case.source)),
+                         {'空目录', '子目录', '说明.txt', '.hidden'})
+        self.assertEqual(os.listdir(case.source / '空目录'), [])
+        case = self.fresh(True)
+        case.verify(True)
+        self.assertRaises((RuntimeError, OSError), case.verify, False)
+        self.assertEqual(os.listdir(case.target / '空目录'), [])
+        for name in ('说明.txt', '.hidden', '子目录/data.bin'):
+            self.assertEqual((case.target / name).read_bytes(), (case.source / name).read_bytes())
+            self.assertFalse(os.path.samestat((case.source / name).stat(), (case.target / name).stat()))
+
+    def test_tamper_rejected(self):
+        def swap(path, other, hard=False, directory=False):
+            (path.rmdir if directory else path.unlink)()
+            (path.hardlink_to if hard else path.symlink_to)(other)
+        changes = {
+            'missing-empty-dir': lambda c: (c.target / '空目录').rmdir(),
+            'extra-in-empty-dir': lambda c: (c.target / '空目录' / 'x').touch(),
+            'missing-hidden': lambda c: (c.target / '.hidden').unlink(),
+            'extra-hidden': lambda c: (c.target / '.extra').touch(),
+            'extra-in-subdir': lambda c: (c.target / '子目录' / 'x').touch(),
+            'text-content': lambda c: (c.target / '说明.txt').write_bytes(bytes(128)),
+            'hidden-content': lambda c: (c.target / '.hidden').write_bytes(bytes(32)),
+            'binary-content': lambda c: (c.target / '子目录/data.bin').write_bytes(bytes(8194)),
+            'target-file-symlink': lambda c: swap(c.target / '说明.txt', c.source / '说明.txt'),
+            'target-dir-symlink': lambda c: swap(c.target / '空目录', c.source / '空目录', directory=True),
+            'target-hardlink': lambda c: swap(c.target / '.hidden', c.source / '.hidden', True),
+            'target-root-symlink': lambda c: (shutil.rmtree(c.target), c.target.symlink_to(c.source)),
+            'source-symlink': lambda c: swap(c.source / '说明.txt', c.source / '.hidden'),
+            'source-hardlink': lambda c: swap(c.source / '说明.txt', c.source / '子目录/data.bin', True),
+        }
+        for name, change in changes.items():
+            with self.subTest(change=name):
+                case = self.fresh(True)
+                change(case)
+                self.assertRaises((RuntimeError, OSError), case.verify, True)
+
+    def test_same_name_target_precheck(self):
+        for kind in ('file', 'directory'):
+            with self.subTest(kind=kind):
+                case = self.fresh()
+                sentinel = b'keep'
+                kept = case.target if kind == 'file' else case.target / '.keep'
+                if kind == 'file':
+                    case.target.write_bytes(sentinel)
+                else:
+                    case.target.mkdir()
+                    kept.write_bytes(sentinel)
+                info = kept.lstat()
+                self.assertRaises((RuntimeError, OSError), case.verify, False)
+                self.assertRaises((RuntimeError, OSError), case.verify, True)
+                self.assertTrue(os.path.samestat(info, kept.lstat()))
+                self.assertEqual(kept.read_bytes(), sentinel)
 
 
 if __name__ == '__main__':

@@ -7,7 +7,7 @@
 先在包目录核验 `sha256sum -c SHA256SUMS`，再执行：
 
 ```sh
-sudo apt install ./k3-ocu-lxqt_1.1.6+k3.7~m3.23_riscv64.deb
+sudo apt install ./k3-ocu-lxqt_1.1.6+k3.7~m3.24_riscv64.deb
 dpkg -V k3-ocu-lxqt
 ```
 
@@ -51,6 +51,12 @@ window.step(lambda png: {'tool': 'commit_text', 'text': '合成样例 K3'})
 跨窗口复制使用 `drag_between(source, target, decide)`，不扩展单窗 `drag` 的权限。宿主绑定同一会话的两个不同进程和窗口，分别按各自图像坐标决策；先重新观察并以 `prepare_drop` 保留非激活目标，再重观察聚焦源。仅当两张新图分别与决策图逐字节匹配时才提交。只能在授权的隔离会话中使用，勿同时操作物理输入设备。需要源内沿目标水平方向至少 24 像素的起拖空间。进入目标前严格校验提交序号；m3.21 进入后若目标重绘，须同一窗口完整逻辑像素与进入前一致，且仍在原截止时间内。应用接收效果须另验，不重放未知投递。
 
 用随包 `drop-client.py` 作为私有宿主，保留同目录其他三个宿主供加载。此例用双 Chromium 窗口验证 `text/plain` 随机值复制，成功标记 `PASS: drop client completed`。不代表支持文件移动、同进程多窗或所有数据格式。
+
+## 目录树与拒绝路径 m3.24
+
+OCU `feat/k3-tree-drop`，合成器沿用 m3.21。依照下文隔离条件和安装步骤，将 `smoke-client.py` 换为本版 `file-client.py` 安装为私有 `client`，仅使用空白合成测试环境。每次登录先在私有目录创建同名哨兵并验证输入前拒绝，随后经 GTK3 拖放一个目录到 PCManFM-Qt 2.3，等待 2.1 秒后双窗重观察，仅匹配已审核的英文菜单才确认。核验根目录、空目录、隐藏文件、说明文本和嵌套二进制文件，应用退出后再验一次。
+
+最后另起 PCManFM-Qt 进程设置 `QT_STYLE_OVERRIDE=Windows`，拖入单文件，仅请求只读菜单图像，要求与基准不同、无确认、无副本。系统主题不变。若样式不可用、菜单没有差异、菜单不唯一或发生意外复制，不能判通过。最终标记 `PASS: tree and refusal checks completed`。不代表能自动处理冲突弹窗、跨主题点击、递归链接或任意目录；仅合成数据。旧的单文件与三文件矩阵须使用下述旧版宿主，不是本版默认流程。
 
 ## 单文件与三文件复制 m3.23
 

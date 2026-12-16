@@ -53,6 +53,71 @@ class Fixture:
                     raise RuntimeError('file identity or bytes changed')
 
 
+TREE = '目录 #1 + 50%'
+
+
+class TreeFixture:
+    def __init__(self, root):
+        inbox = root / 'K3-Inbox'
+        outbox = root / ('K3-Outbox-' + secrets.token_hex(4))
+        self.source, self.target = inbox / TREE, outbox / TREE
+        self.sources, self.targets = (self.source,), (self.target,)
+        self.files = {'说明.txt': secrets.token_hex(64).encode(), '.hidden': secrets.token_bytes(32),
+                      '子目录/data.bin': b'\x00\xff' + secrets.token_bytes(8192)}
+        self.layout = {'': {'说明.txt', '.hidden', '空目录', '子目录'},
+                       '空目录': set(), '子目录': {'data.bin'}}
+        for directory in (inbox, outbox, *(self.source / name for name in self.layout)):
+            directory.mkdir(mode=0o700)
+        for name, data in self.files.items():
+            with (self.source / name).open('xb') as stream:
+                stream.write(data)
+        self.original = {p: p.lstat() for p in (inbox, outbox, *(self.source / n for n in
+                                                               (*self.layout, *self.files)))}
+
+    def verify(self, copied):
+        for path in (self.source, self.target):
+            expected = {path} if copied or path == self.source else set()
+            if (not os.path.samestat(path.parent.lstat(), self.original[path.parent])
+                    or set(path.parent.iterdir()) != expected):
+                raise RuntimeError('unexpected tree container')
+        seen = set()
+        for base in (self.source, self.target) if copied else (self.source,):
+            for name in (*self.layout, *self.files):
+                path = base / name
+                info = path.lstat()
+                key = (info.st_dev, info.st_ino)
+                if key in seen or (base == self.source and not os.path.samestat(info, self.original[path])):
+                    raise RuntimeError('tree identity changed')
+                seen.add(key)
+                if name in self.layout:
+                    if not stat.S_ISDIR(info.st_mode) or set(os.listdir(path)) != self.layout[name]:
+                        raise RuntimeError('tree shape changed')
+                    continue
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise RuntimeError('unexpected tree entry')
+                with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as f:
+                    if (not os.path.samestat(info, os.fstat(f.fileno()))
+                            or f.read(len(self.files[name])+1) != self.files[name]):
+                        raise RuntimeError('tree content changed')
+
+
+def check_conflict():
+    with tempfile.TemporaryDirectory(dir='/var/tmp', prefix='k3-file-') as tmp:
+        case = Fixture(Path(tmp))
+        case.verify(False)
+        sentinel = secrets.token_bytes(48)
+        with case.target.open('xb') as stream:
+            stream.write(sentinel)
+        before = case.target.lstat()
+        try:
+            case.verify(False)
+        except RuntimeError:
+            if os.path.samestat(before, case.target.lstat()) and case.target.read_bytes() == sentinel:
+                print('PASS: same-name preflight refused before input, sentinel intact', flush=True)
+                return
+        raise RuntimeError('collision guard failed')
+
+
 def offer_file(count):
     import gi
     gi.require_version('Gtk', '3.0')
@@ -96,10 +161,11 @@ def offer_file(count):
     area.connect('drag-begin', lambda *_: print('source drag begin', flush=True))
     root = Path.cwd()
     inbox = root / 'K3-Inbox'
-    paths = [inbox / name for name in NAMES[:count]]
+    paths = [inbox / TREE] if count == 'tree' else [inbox / name for name in NAMES[:count]]
+    valid_type = stat.S_ISDIR if count == 'tree' else stat.S_ISREG
     if (root.parent != Path('/var/tmp') or not root.name.startswith('k3-file-')
             or inbox.resolve(strict=True) != inbox or set(inbox.iterdir()) != set(paths)
-            or any(not stat.S_ISREG(p.lstat().st_mode) for p in paths)):
+            or any(not valid_type(p.lstat().st_mode) for p in paths)):
         raise RuntimeError('invalid synthetic batch')
     uris = [p.as_uri() for p in paths]
     def provide(widget, context, data, info, when):
@@ -118,14 +184,15 @@ def offer_file(count):
     Gtk.main()
 
 
-def confirm_copy(target, case):
+def confirm_copy(target, case, probe=False):
     import base64
     import hashlib
     view = target.current()
     if view['content'] != target.box or not view['activated']:
         raise RuntimeError('drop recipient not focused')
     parent = target.client._capture()[0]
-    result = target.client._request('observe_window_popup_for_click', observation_id=parent)
+    tool = 'observe_window_popup' if probe else 'observe_window_popup_for_click'
+    result = target.client._request(tool, observation_id=parent)
     if result.get('isError') is not False:
         reason = (result.get('structuredContent') or {}).get('reason')
         if reason in ('parent_unverified', 'popup_capture_rejected', 'parent_changed'):
@@ -133,7 +200,13 @@ def confirm_copy(target, case):
         raise RuntimeError('no unique bound menu')
     raw = base64.b64decode(result['content'][1]['data'], validate=True)
     # Reviewed English 180x83 Qt menu. Never infer the action from row order alone.
-    if hashlib.sha256(raw).hexdigest() != 'a2a3402265b1db5e8d466dc692c754af754281cbef079006be9aa6e0ba6cfed8':
+    recognized = hashlib.sha256(raw).hexdigest() == 'a2a3402265b1db5e8d466dc692c754af754281cbef079006be9aa6e0ba6cfed8'
+    if probe:
+        if recognized:
+            raise RuntimeError('no menu style difference observed')
+        print('PASS: different menu image, read only, no confirmation', flush=True)
+        return
+    if not recognized:
         raise RuntimeError('unrecognized copy menu')
     case.verify(False)
     token = result['structuredContent']['popup_observation_id']
@@ -144,16 +217,16 @@ def confirm_copy(target, case):
 
 
 def main(api):
+    check_conflict()
     api['start']({'observe_window', 'reobserve_window', 'place_window', 'prepare_drop', 'drag_between',
-                  'observe_window_popup_for_click', 'click_window_popup'})
+                  'observe_window_popup', 'observe_window_popup_for_click', 'click_window_popup'})
     with Path(__file__).with_name('events.log').open('x') as events:
-        for count in (1, 3):
-            print('BEGIN: files', count, flush=True)
-            run_batch(api, count, events)
-    print('PASS: both batches completed', flush=True)
+        run_batch(api, 'tree', events)
+        run_batch(api, 1, events, probe=True)
+    print('PASS: tree and refusal checks completed', flush=True)
 
 
-def run_batch(api, count, events):
+def run_batch(api, count, events, probe=False):
     from labwc_mcp_client import drag_between
 
     class NativeWindow(api['Window']):
@@ -164,7 +237,7 @@ def run_batch(api, count, events):
 
     with tempfile.TemporaryDirectory(dir='/var/tmp', prefix='k3-file-') as tmp:
         root = Path(tmp)
-        case = Fixture(root, count)
+        case = TreeFixture(root) if count == 'tree' else Fixture(root, count)
         env = api['api']['private_env'](root)
         env.update(LC_ALL='C.UTF-8', LANGUAGE='en', QT_QPA_PLATFORM='wayland', QT_LINUX_ACCESSIBILITY_ALWAYS_ON='1', GDK_BACKEND='wayland',
                    QT_WAYLAND_DISABLE_WINDOWDECORATION='1', GIO_USE_VFS='local', GSETTINGS_BACKEND='memory')
@@ -185,10 +258,11 @@ def run_batch(api, count, events):
             env['DBUS_SESSION_BUS_ADDRESS'] = bus.stdout.readline().strip()
             if not env['DBUS_SESSION_BUS_ADDRESS'].startswith('unix:'):
                 raise RuntimeError('private bus unavailable')
-            target = NativeWindow(stack, case.target.parent.name, ['/usr/bin/pcmanfm-qt', str(case.target.parent)], env, root)
+            recipient_env = dict(env, QT_STYLE_OVERRIDE='Windows') if probe else env
+            target = NativeWindow(stack, case.target.parent.name, ['/usr/bin/pcmanfm-qt', str(case.target.parent)], recipient_env, root)
             # Keep the previous menu's pointer location out of the next target.
             # Otherwise pointer leave may redraw it before native drag enter.
-            if count == 1:
+            if not probe:
                 target.place(590, 120, 600, 420)
             else:
                 target.place(590, 64, 600, 310)
@@ -203,7 +277,7 @@ def run_batch(api, count, events):
                     view = win.current()
                     if view['content'] != win.box or view['activated'] != (win is source):
                         raise RuntimeError('focus or geometry changed')
-                return 240, 180, 435, 270 if count == 1 else 210
+                return 240, 180, 435, 210 if probe else 270
 
             if drag_between(source.client, target.client, decide, focus_destination=True) != 'queued':
                 raise RuntimeError('unconfirmed drag')
@@ -212,25 +286,31 @@ def run_batch(api, count, events):
             source.current()
             if not target.current()['activated']:
                 raise RuntimeError('recipient focus not confirmed')
-            if not any(p.exists() for p in case.targets):
-                confirm_copy(target, case)
-            end = time.monotonic() + 10
-            while (not all(p.exists() for p in case.targets) and all(p.exists() for p in case.sources)
-                   and time.monotonic() < end):
-                time.sleep(.1)
+            case.verify(False)
+            confirm_copy(target, case, probe)
+            if not probe:
+                end = time.monotonic() + 10
+                while time.monotonic() < end:
+                    try:
+                        case.verify(True)
+                        break
+                    except (FileNotFoundError, RuntimeError):
+                        time.sleep(.1)
             time.sleep(.4)
             print('Post-drop: source=%d target=%d incoming=%d outgoing=%d' % (
                 case.source.exists(), case.target.exists(), len(list(case.source.parent.iterdir())),
                 len(list(case.target.parent.iterdir()))), flush=True)
             target.current()
-            case.verify(True)
-        case.verify(True)
-        print('PASS: independent exact copies, sources intact, no extra output; files', count, flush=True)
+            case.verify(not probe)
+        case.verify(not probe)
+        print('PASS: style probe left target empty' if probe else 'PASS: independent exact directory tree', flush=True)
 
 
 if __name__ == '__main__':
     signal.alarm(85)
-    if sys.argv[1:] in (['--offer', '1'], ['--offer', '3']):
+    if sys.argv[1:] == ['--offer', 'tree']:
+        offer_file('tree')
+    elif sys.argv[1:] in (['--offer', '1'], ['--offer', '3']):
         offer_file(int(sys.argv[2]))
     elif sys.argv[1:]:
         raise SystemExit(2)
