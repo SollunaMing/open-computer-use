@@ -53,6 +53,34 @@ class Fixture:
                     raise RuntimeError('file identity or bytes changed')
 
 
+class Collision(Fixture):
+    """Only for the private collision experiment. No replacement is allowed."""
+    def __init__(self, root):
+        super().__init__(root)
+        super().verify(False)
+        self.sentinel = secrets.token_bytes(48)
+        with self.target.open('xb') as stream:
+            stream.write(self.sentinel)
+        self.target.chmod(0o400)
+        self.saved = self.target.lstat()
+
+    def verify(self, copied=False):
+        if copied:
+            raise RuntimeError('replacement forbidden')
+        for path, (original, data) in ((self.source, self.files[self.source.name]),
+                                       (self.target, (self.saved, self.sentinel))):
+            if (not os.path.samestat(path.parent.lstat(), self.dirs[path.parent])
+                    or set(path.parent.iterdir()) != {path}):
+                raise RuntimeError('unexpected collision entries')
+            info = path.lstat()
+            if (not os.path.samestat(info, original) or info.st_ctime_ns != original.st_ctime_ns
+                    or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != len(data)):
+                raise RuntimeError('collision identity changed')
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as stream:
+                if not os.path.samestat(info, os.fstat(stream.fileno())) or stream.read(len(data)+1) != data:
+                    raise RuntimeError('collision bytes changed')
+
+
 TREE = '目录 #1 + 50%'
 
 
@@ -216,17 +244,86 @@ def confirm_copy(target, case, probe=False):
     print('PASS: matched Copy here and queued one popup click', flush=True)
 
 
+def semantic_copy(reader, target, case):
+    import base64
+    import io
+    from PIL import Image
+    point = runpy.run_path('/usr/share/doc/k3-ocu-lxqt/semantic.py')['copy_point']
+    before = reader.menu()
+    parent = target.client._capture()[0]
+    result = target.client._request('observe_window_popup_for_click', observation_id=parent)
+    if result.get('isError') is not False:
+        raise RuntimeError('popup observation refused')
+    with Image.open(io.BytesIO(base64.b64decode(result['content'][1]['data'], validate=True))) as image:
+        print('menu extents', before[1][3], image.size, flush=True)
+        x, y = point(before, image.size)
+    view = target.current()
+    if before != reader.menu() or not view['activated'] or view['content'] != target.box:
+        raise RuntimeError('changed menu')
+    case.verify(False)
+    token = result['structuredContent']['popup_observation_id']
+    reply = target.client._request('click_window_popup', popup_observation_id=token, x=x, y=y)
+    if reply.get('isError') is not False:
+        raise RuntimeError('semantic click not confirmed; stop')
+    print('PASS: semantic Copy here', flush=True)
+
+
+def cancel_conflict(api, reader, target, case):
+    import io
+    from PIL import Image
+    from labwc_mcp_client import ControlledWindow
+    cancel_point = runpy.run_path('/usr/share/doc/k3-ocu-lxqt/semantic.py')['cancel_point']
+
+    def views():
+        return api['api']['visible_views'](api['snapshot'](), target.pid)
+
+    def active():
+        current = views()
+        focused = [v for v in current if v['activated']]
+        if (len(focused) != 1 or len(current) != 3 or target.proc.poll() is not None
+                or not any(v['id'] == target.view and v['content'] == target.box for v in current)
+                or focused[0]['id'] == target.view or not api['api']['valid_view'](focused[0])):
+            raise RuntimeError('conflict focus ambiguous')
+        return focused[0]
+
+    view = active()
+    box = view['content']
+    size = box['width'], box['height']
+    before = reader.dialog()
+    if not view['title'] or before[1][1] != view['title']:
+        raise RuntimeError('conflict title mismatch')
+    x, y = cancel_point(before, size)
+    print('PASS: unique conflict Cancel located', flush=True)
+    bound = ControlledWindow(api['host']['call'], target.pid, compositor_pid=api['instance'], view_id=view['id'])
+
+    def decide(png):
+        with Image.open(io.BytesIO(png)) as image:
+            if image.size != size or reader.dialog() != before or active() != view:
+                raise RuntimeError('conflict changed')
+        case.verify()
+        return dict(tool='click', x=x, y=y)
+
+    if bound.step(decide) != 'queued':
+        raise RuntimeError('cancel unconfirmed; stop')
+    end = time.monotonic() + 5
+    while len(views()) != 1 and time.monotonic() < end:
+        time.sleep(.1)
+    target.current()
+    case.verify()
+    print('PASS: conflict and progress dialogs closed', flush=True)
+
+
 def main(api):
     check_conflict()
     api['start']({'observe_window', 'reobserve_window', 'place_window', 'prepare_drop', 'drag_between',
-                  'observe_window_popup', 'observe_window_popup_for_click', 'click_window_popup'})
+                  'click', 'observe_window_popup_for_click', 'click_window_popup'})
     with Path(__file__).with_name('events.log').open('x') as events:
-        run_batch(api, 'tree', events)
+        run_batch(api, 1, events, conflict=True)
         run_batch(api, 1, events, probe=True)
-    print('PASS: tree and refusal checks completed', flush=True)
+    print('PASS: semantic copy and cancellation completed', flush=True)
 
 
-def run_batch(api, count, events, probe=False):
+def run_batch(api, count, events, probe=False, conflict=False):
     from labwc_mcp_client import drag_between
 
     class NativeWindow(api['Window']):
@@ -237,7 +334,7 @@ def run_batch(api, count, events, probe=False):
 
     with tempfile.TemporaryDirectory(dir='/var/tmp', prefix='k3-file-') as tmp:
         root = Path(tmp)
-        case = TreeFixture(root) if count == 'tree' else Fixture(root, count)
+        case = Collision(root) if conflict else Fixture(root, count)
         env = api['api']['private_env'](root)
         env.update(LC_ALL='C.UTF-8', LANGUAGE='en', QT_QPA_PLATFORM='wayland', QT_LINUX_ACCESSIBILITY_ALWAYS_ON='1', GDK_BACKEND='wayland',
                    QT_WAYLAND_DISABLE_WINDOWDECORATION='1', GIO_USE_VFS='local', GSETTINGS_BACKEND='memory')
@@ -269,6 +366,8 @@ def run_batch(api, count, events, probe=False):
             source = NativeWindow(stack, 'K3 URI source', ['/usr/bin/python3','-I',str(Path(__file__).absolute()),
                                                          '--offer', str(count)], env, root, events)
             source.place(64, 120, 480, 360)
+            reader = runpy.run_path('/usr/share/doc/k3-ocu-lxqt/semantic.py')['Reader'](address, target.proc)
+            stack.callback(reader.close)
 
             def decide(src, dst):
                 time.sleep(2.1)
@@ -287,8 +386,17 @@ def run_batch(api, count, events, probe=False):
             if not target.current()['activated']:
                 raise RuntimeError('recipient focus not confirmed')
             case.verify(False)
-            confirm_copy(target, case, probe)
-            if not probe:
+            semantic_copy(reader, target, case)
+            if conflict:
+                # Let the progress and conflict surfaces settle before binding.
+                time.sleep(2.2)
+                case.verify()
+                try:
+                    cancel_conflict(api, reader, target, case)
+                finally:
+                    case.verify()
+                    print('PASS: collision identities and bytes intact', flush=True)
+            else:
                 end = time.monotonic() + 10
                 while time.monotonic() < end:
                     try:
@@ -301,9 +409,10 @@ def run_batch(api, count, events, probe=False):
                 case.source.exists(), case.target.exists(), len(list(case.source.parent.iterdir())),
                 len(list(case.target.parent.iterdir()))), flush=True)
             target.current()
-            case.verify(not probe)
-        case.verify(not probe)
-        print('PASS: style probe left target empty' if probe else 'PASS: independent exact directory tree', flush=True)
+            case.verify(not conflict)
+        case.verify(not conflict)
+        print('PASS: conflict cancelled, both originals intact' if conflict else
+              'PASS: independent copy, alternate style', flush=True)
 
 
 if __name__ == '__main__':

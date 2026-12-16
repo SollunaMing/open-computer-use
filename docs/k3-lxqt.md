@@ -7,7 +7,7 @@
 先在包目录核验 `sha256sum -c SHA256SUMS`，再执行：
 
 ```sh
-sudo apt install ./k3-ocu-lxqt_1.1.6+k3.7~m3.24_riscv64.deb
+sudo apt install ./k3-ocu-lxqt_1.1.6+k3.7~m3.33_riscv64.deb
 dpkg -V k3-ocu-lxqt
 ```
 
@@ -51,6 +51,14 @@ window.step(lambda png: {'tool': 'commit_text', 'text': '合成样例 K3'})
 跨窗口复制使用 `drag_between(source, target, decide)`，不扩展单窗 `drag` 的权限。宿主绑定同一会话的两个不同进程和窗口，分别按各自图像坐标决策；先重新观察并以 `prepare_drop` 保留非激活目标，再重观察聚焦源。仅当两张新图分别与决策图逐字节匹配时才提交。只能在授权的隔离会话中使用，勿同时操作物理输入设备。需要源内沿目标水平方向至少 24 像素的起拖空间。进入目标前严格校验提交序号；m3.21 进入后若目标重绘，须同一窗口完整逻辑像素与进入前一致，且仍在原截止时间内。应用接收效果须另验，不重放未知投递。
 
 用随包 `drop-client.py` 作为私有宿主，保留同目录其他三个宿主供加载。此例用双 Chromium 窗口验证 `text/plain` 随机值复制，成功标记 `PASS: drop client completed`。不代表支持文件移动、同进程多窗或所有数据格式。
+
+## 语义复制与同名取消 m3.33
+
+仅在授权独占的隔离会话使用，依赖下文 m3.21 的测试组件、Pillow 和支持按应用注册事件的 AT-SPI 总线。将随包 `file-client.py` 安装为私有 `client`，保留 `semantic.py` 等随包依赖。旧版本的测试场景请使用相应旧包。
+
+先验证普通同名输入前拒绝，再用专用临时同名样例触发默认样式冲突框。按接收进程的 AT-SPI 事件找到唯一菜单，校验英文 Copy here、分隔线、Cancel 的结构、状态和局部边界，与指定窗口的单一弹窗尺寸交叉核验。冲突时只点活动模态框内的 Cancel，不点进度框。检查两个对话框消失、两份原件身份及字节不变、无额外文件。随后新进程使用 Windows 样式向空目录复制并复核。成功标记 `PASS: semantic copy and cancellation completed`。
+
+无全局输入和自动重放。语义不明、窗口变化、观察过期或响应未知均停止。仅验证指定英文 Qt 环境，非任意应用、语言或主题支持；同名样例的只读权限不是抵抗同用户替换的安全边界。不要用于真实文件。见[实测记录](histories/2026-12/20261216-1620-k3-semantic-drop.md)。
 
 ## 目录树与拒绝路径 m3.24
 

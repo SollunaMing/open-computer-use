@@ -1,7 +1,7 @@
 name: K3 Linux regression
 on:
   push:
-    branches: [maint/k3-lxqt, feat/k3-m3, feat/k3-file-drop, feat/k3-multi-drop, feat/k3-tree-drop]
+    branches: [maint/k3-lxqt, feat/k3-m3, feat/k3-file-drop, feat/k3-multi-drop, feat/k3-tree-drop, feat/k3-semantic-drop]
   pull_request:
   workflow_dispatch:
 permissions:

@@ -3,6 +3,7 @@ set -eu
 export PYTHONDONTWRITEBYTECODE=1
 python3 -B packaging/k3/test_session.py
 python3 -I -B packaging/k3/test_file_drop.py
+python3 -I -B packaging/k3/test_semantic.py
 python3 -I -B scripts/tests/k3-compositor-audit-test.py
 go -C apps/OpenComputerUseLinux test -buildvcs=false -count=1 ./...
 go -C apps/OpenComputerUseLinux vet -buildvcs=false ./...
